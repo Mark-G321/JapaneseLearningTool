@@ -451,12 +451,12 @@ class LockAccessibilityService : AccessibilityService() {
         if (uri.host == MEDIA_HOST || uri.host == "ankigate.invalid") return false
         if (scheme in setOf("", "javascript", "file", "content", "data", "blob", "about")) return true
 
-        return try {
-            val intent = if (scheme == "intent") {
+        try {
+            val intent = (if (scheme == "intent") {
                 Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME)
             } else {
                 Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
             if (intent.resolveActivity(packageManager) != null) {
                 startActivity(intent)
@@ -475,7 +475,7 @@ class LockAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             Toast.makeText(this, "Could not open this card link.", Toast.LENGTH_SHORT).show()
         }
-        true
+        return true
     }
 
     private fun leaveReview() {
@@ -490,14 +490,13 @@ class LockAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun replaceOverlay(view: View) {
         removeOverlay()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         // Size the accessibility window to the app-safe display area rather than drawing
         // over the system navigation area; Home/Back taps must remain available.
-        @Suppress("DEPRECATION")
         val displayMetrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getMetrics(displayMetrics)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
