@@ -55,7 +55,7 @@ object AnkiRepository {
 
         val noteId = metadata.first
         val ordinal = metadata.second
-        val cardUri = Uri.parse(BASE + "/notes/" + noteId + "/cards/" + ordinal)
+        val cardUri = Uri.parse(BASE + "/notes/" + noteId + "/" + ordinal)
         val cardCursor = resolver.query(cardUri, null, null, null, null)
             ?: throw IllegalStateException("AnkiDroid could not load the card content.")
 
