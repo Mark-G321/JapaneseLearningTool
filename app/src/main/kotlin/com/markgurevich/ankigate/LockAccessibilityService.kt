@@ -16,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.content.Intent
-import android.net.Uri
 import android.util.TypedValue
 
 class LockAccessibilityService : AccessibilityService() {
@@ -50,10 +49,14 @@ class LockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val nextPackage = event?.packageName?.toString()
-        if (!nextPackage.isNullOrBlank()) {
-            foregroundPackage = nextPackage
-            enforceGate()
-        }
+        if (nextPackage.isNullOrBlank()) return
+
+        // Accessibility overlays can cause window events associated with this package.
+        // Do not treat the gate's own overlay as the foreground app and remove itself.
+        if (overlay != null && nextPackage == packageName) return
+
+        foregroundPackage = nextPackage
+        enforceGate()
     }
 
     override fun onInterrupt() {
