@@ -3,6 +3,7 @@ package com.markgurevich.ankigate
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -107,7 +108,7 @@ class MainActivity : Activity() {
         appsCard.addView(text("Apps to gate", 18f, TEXT_MAIN, true))
         addGap(appsCard, 4)
         appsCard.addView(text(
-            "Choose one or more apps. Anki Gate itself and AnkiDroid are excluded.",
+            "Choose distracting apps. AnkiDroid, Android Settings, launchers, and core system apps are kept available so you can recover the phone and continue reviewing.",
             13f, TEXT_SECONDARY, false
         ))
         addGap(appsCard, 10)
@@ -173,7 +174,14 @@ class MainActivity : Activity() {
         val unique = linkedMapOf<String, LaunchableApp>()
         for (resolveInfo in matches) {
             val packageName = resolveInfo.activityInfo.packageName
-            if (packageName == this.packageName || packageName == "com.ichi2.anki") continue
+            if (packageName == this.packageName || GatePrefs.isAlwaysAllowedPackage(packageName)) continue
+
+            val appInfo = resolveInfo.activityInfo.applicationInfo
+            val isBuiltInSystemApp =
+                (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            if (isBuiltInSystemApp && packageName != GatePrefs.DEFAULT_BLOCKED_PACKAGE) continue
+
             if (!unique.containsKey(packageName)) {
                 val label = resolveInfo.loadLabel(packageManager).toString()
                 unique[packageName] = LaunchableApp(packageName, label)
