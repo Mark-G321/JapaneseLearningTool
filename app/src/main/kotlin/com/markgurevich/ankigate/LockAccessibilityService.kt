@@ -544,7 +544,7 @@ class LockAccessibilityService : AccessibilityService() {
     }
 
     private fun rewriteMediaReferences(content: String): String {
-        val srcPattern = Regex("""(?i)(src\\s*=\\s*["'])(?!https?://|data:|file:|content:)([^"']+)(["'])""")
+        val srcPattern = Regex("""(?i)(src\s*=\s*["'])(?!https?://|data:|file:|content:)([^"']+)(["'])""")
         return srcPattern.replace(content) { match ->
             val fileName = match.groupValues[2].trim().removePrefix("./")
             if (fileName.isBlank() || fileName.contains("..") || fileName.startsWith("/")) {
