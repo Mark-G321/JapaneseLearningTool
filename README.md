@@ -20,6 +20,8 @@ If Android warns that the APK is from an unknown source, allow installation for 
 - **Again** never counts. **Good** and **Easy** count once per unique card in a batch. **Hard** is optional and off by default.
 - A successful batch unlocks the selected apps for the configured number of minutes.
 - The unlock expires even if the selected app stays in the foreground.
+- The gate screen has no direct settings shortcut. Android Settings, launchers, core system apps, and AnkiDroid are excluded from the blocker list to preserve a recovery path.
+- Built-in system apps are generally omitted from the selector; user-installed distractions and updated apps remain selectable.
 - If no card is currently available, switch to a deck with cards ready to review in AnkiDroid and retry.
 
 ## Build and tests
@@ -30,4 +32,4 @@ The GitHub Actions workflow runs the unit tests and builds a debug-signed APK. I
 
 No network permission is requested by the app. Preferences, selected package names, and the current batch's counted card IDs stay on the phone. Anki Gate needs Android Accessibility access to place a blocking overlay over selected apps and AnkiDroid's API permission to read scheduled cards and record grades.
 
-The reviewer currently displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Some cards that rely on local media files, audio, or JavaScript-heavy templates may not render completely in this first version. Test it with your actual deck before relying on it.
+The reviewer currently displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Some cards that rely on local media files, audio, or JavaScript-heavy templates may not render completely in this first version. Android Accessibility services and background app behavior vary by device, so test Instagram blocking, returning from AnkiDroid, and unlock expiration on your phone before relying on it.
