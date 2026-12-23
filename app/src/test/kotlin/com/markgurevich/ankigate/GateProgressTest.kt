@@ -39,6 +39,14 @@ class GateProgressTest {
     }
 
     @Test
+    fun settingsAndAnkiDroidAreNeverEligibleForBlocking() {
+        assertTrue(GatePrefs.isAlwaysAllowedPackage("com.android.settings"))
+        assertTrue(GatePrefs.isAlwaysAllowedPackage("com.ichi2.anki"))
+        assertFalse(GatePrefs.isAlwaysAllowedPackage("com.instagram.android"))
+        assertFalse(GatePrefs.isAlwaysAllowedPackage("com.google.android.youtube"))
+    }
+
+    @Test
     fun resetClearsCountAndKeys() {
         val progress = GateProgress(3, setOf("a", "b", "c"))
         progress.reset()
