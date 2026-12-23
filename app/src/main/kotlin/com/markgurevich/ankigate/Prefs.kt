@@ -26,11 +26,14 @@ class GatePrefs(context: Context) {
 
     fun selectedPackages(): MutableSet<String> {
         val stored = prefs.getStringSet(KEY_SELECTED_PACKAGES, null)
-        return if (stored == null) mutableSetOf(DEFAULT_BLOCKED_PACKAGE) else stored.toMutableSet()
+            ?: setOf(DEFAULT_BLOCKED_PACKAGE)
+        return stored.filterNot(::isAlwaysAllowedPackage).toMutableSet()
     }
 
     fun setSelectedPackages(packages: Set<String>) {
-        prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, packages.toSet()).apply()
+        prefs.edit()
+            .putStringSet(KEY_SELECTED_PACKAGES, packages.filterNot(::isAlwaysAllowedPackage).toSet())
+            .apply()
     }
 
     fun countedCardKeys(): MutableSet<String> =
@@ -52,6 +55,27 @@ class GatePrefs(context: Context) {
         private const val KEY_PROGRESS_COUNT = "review_progress_count"
         private const val KEY_COUNTED_KEYS = "counted_card_keys"
         private const val KEY_SELECTED_PACKAGES = "selected_packages"
+
         const val DEFAULT_BLOCKED_PACKAGE = "com.instagram.android"
+
+        private val ALWAYS_ALLOWED_PACKAGES = setOf(
+            "com.ichi2.anki",
+            "com.markgurevich.ankigate",
+            "com.android.settings",
+            "com.google.android.settings",
+            "com.android.systemui",
+            "com.android.launcher",
+            "com.android.launcher3",
+            "com.google.android.apps.nexuslauncher",
+            "com.sec.android.app.launcher",
+            "com.samsung.android.launcher",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller"
+        )
+
+        fun isAlwaysAllowedPackage(packageName: String): Boolean =
+            packageName in ALWAYS_ALLOWED_PACKAGES
     }
 }
