@@ -545,11 +545,11 @@ class LockAccessibilityService : AccessibilityService() {
 
     private fun replaceSoundMarkers(content: String): String {
         val soundTag = Regex("""\[sound:([^\]]+)\]""", RegexOption.IGNORE_CASE)
-        if (prefs.mediaTreeUri.isBlank()) {
+        if (prefs.mediaTreeUri.isBlank() && prefs.mediaApkgUri.isBlank()) {
             return soundTag.replace(content) { match ->
                 val name = htmlEscape(match.groupValues[1].trim())
                 "<div class=\"audio-unavailable\">Audio file: " + name +
-                    "<br/>To play audio, open Anki Gate settings and choose the collection.media folder.</div>"
+                    "<br/>To play audio, choose the collection.media folder or select an exported .apkg fallback in Anki Gate settings.</div>"
             }
         }
 
