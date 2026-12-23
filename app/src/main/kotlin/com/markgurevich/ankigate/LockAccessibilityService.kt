@@ -297,11 +297,11 @@ class LockAccessibilityService : AccessibilityService() {
             !AnkiRepository.isInstalled(this) ->
                 "Install AnkiDroid first. Your cards stay in AnkiDroid."
             error is SecurityException || raw.contains("permission", ignoreCase = true) ->
-                "Allow the AnkiDroid API in AnkiDroid settings (Settings → Advanced), then retry."
+                "Open Anki Gate settings and tap Grant AnkiDroid API permission. Then enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins, and retry."
             raw.contains("provider", ignoreCase = true) || raw.contains("authority", ignoreCase = true) ->
                 "Open AnkiDroid once, finish its setup, and enable its API in Settings → Advanced."
             raw.isBlank() ->
-                "Check that AnkiDroid is installed, set up, and has API access enabled in Settings → Advanced."
+                "Check that AnkiDroid is installed, grant its API permission in Anki Gate settings, and enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins."
             else ->
                 raw.take(240) + "\n\nCheck AnkiDroid Settings → Advanced → Enable AnkiDroid API."
         }
