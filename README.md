@@ -53,3 +53,10 @@ The first APK was built before a persistent signing key was configured. Installi
 - Media responses include byte-range support for the WebView audio player, including seeking and duration detection. The resolver checks the configured folder, AnkiDroid's path, and the selected `.apkg`.
 - Anki's `[anki:tts lang=...]...[/anki:tts]` and AnkiDroid's `<tts service="android" voice="ja_JP">...` markup are converted into a Play speech control backed by Android's installed TTS engine.
 - While the gate is visible, Anki Gate requests temporary exclusive audio focus and sends a media-pause event to the underlying player. This is best effort and depends on the underlying app honoring focus or media-button events.
+
+
+### Speech and media fallback (v0.2.0)
+- Anki's `[anki:play:a:0]` replay marker and `[sound:...]` fields are converted to Android TTS controls when original media isn't playable in the protected-storage setup. The target is the first Japanese text run in the rendered card, with ruby readings stripped.
+- Media lookup decodes percent-escaped filenames before searching folders or exported packages, improving image/media lookup.
+- The accessibility overlay uses standard match-parent window bounds instead of manually estimating status and navigation bar heights.
+- When a blocked app is first covered, Anki Gate requests temporary exclusive audio focus and sends a media-pause key event. Some apps may ignore the event.
