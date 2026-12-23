@@ -1,0 +1,301 @@
+package com.markgurevich.ankigate
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import android.util.TypedValue
+
+class MainActivity : Activity() {
+    private lateinit var prefs: GatePrefs
+    private lateinit var serviceStatus: TextView
+    private lateinit var goalInput: EditText
+    private lateinit var unlockInput: EditText
+    private lateinit var countHardSwitch: Switch
+    private val appBoxes = linkedMapOf<String, CheckBox>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = GatePrefs(this)
+        buildScreen()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::serviceStatus.isInitialized) {
+            updateServiceStatus()
+        }
+    }
+
+    private fun buildScreen() {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(BACKGROUND)
+            isFillViewport = true
+        }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(24), dp(22), dp(30))
+        }
+        scroll.addView(page)
+        setContentView(scroll)
+
+        page.addView(text("ANKI GATE", 12f, ACCENT, true))
+        addGap(page, 8)
+        page.addView(text("Make scrolling something you earn.", 27f, TEXT_MAIN, true))
+        addGap(page, 8)
+        page.addView(text(
+            "Selected apps stay covered until you complete a small batch of real AnkiDroid reviews.",
+            15f, TEXT_SECONDARY, false
+        ))
+        addGap(page, 22)
+
+        val serviceCard = card()
+        serviceStatus = text("Checking accessibility status…", 15f, TEXT_MAIN, true)
+        serviceCard.addView(serviceStatus)
+        addGap(serviceCard, 10)
+        serviceCard.addView(button("Open Accessibility settings", ACCENT) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }, fullButtonParams())
+        addGap(serviceCard, 8)
+        serviceCard.addView(text(
+            "Enable “Anki Gate” in Installed apps / Accessibility. Android requires this permission so the gate can cover selected apps.",
+            13f, TEXT_SECONDARY, false
+        ))
+        page.addView(serviceCard)
+        addGap(page, 16)
+
+        val goalCard = card()
+        goalCard.addView(text("Unlock rules", 18f, TEXT_MAIN, true))
+        addGap(goalCard, 14)
+        goalInput = numberInput(prefs.goalCount.toString())
+        goalCard.addView(inputRow("Successful cards per batch", goalInput))
+        addGap(goalCard, 12)
+        unlockInput = numberInput(prefs.unlockMinutes.toString())
+        goalCard.addView(inputRow("Unlock time (minutes)", unlockInput))
+        addGap(goalCard, 8)
+        countHardSwitch = Switch(this).apply {
+            text = "Count Hard as a success"
+            textSize = 14f
+            setTextColor(TEXT_MAIN)
+            isChecked = prefs.countHard
+            buttonTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+        }
+        goalCard.addView(countHardSwitch)
+        addGap(goalCard, 5)
+        goalCard.addView(text(
+            "Default: Again never counts; Good and Easy count once per card. Hard is optional.",
+            13f, TEXT_SECONDARY, false
+        ))
+        page.addView(goalCard)
+        addGap(page, 16)
+
+        val appsCard = card()
+        appsCard.addView(text("Apps to gate", 18f, TEXT_MAIN, true))
+        addGap(appsCard, 4)
+        appsCard.addView(text(
+            "Choose one or more apps. Anki Gate itself and AnkiDroid are excluded.",
+            13f, TEXT_SECONDARY, false
+        ))
+        addGap(appsCard, 10)
+
+        val selected = prefs.selectedPackages()
+        for (app in queryLaunchableApps()) {
+            val checkBox = CheckBox(this).apply {
+                text = app.label
+                textSize = 15f
+                setTextColor(TEXT_MAIN)
+                isChecked = selected.contains(app.packageName)
+                buttonTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+                setPadding(0, dp(2), 0, dp(2))
+            }
+            appBoxes[app.packageName] = checkBox
+            appsCard.addView(checkBox)
+        }
+        if (appBoxes.isEmpty()) {
+            appsCard.addView(text("No launchable apps found.", 14f, TEXT_SECONDARY, false))
+        }
+        page.addView(appsCard)
+        addGap(page, 16)
+
+        val ankiCard = card()
+        ankiCard.addView(text("AnkiDroid connection", 18f, TEXT_MAIN, true))
+        addGap(ankiCard, 8)
+        ankiCard.addView(text(
+            "Cards come from the deck currently selected in AnkiDroid, in AnkiDroid's own scheduled order. Reviews and grades are saved directly to your collection.",
+            14f, TEXT_SECONDARY, false
+        ))
+        addGap(ankiCard, 10)
+        ankiCard.addView(button("Open AnkiDroid", PANEL) {
+            openAnkiDroid()
+        }, fullButtonParams())
+        addGap(ankiCard, 8)
+        ankiCard.addView(text(
+            "If the connection fails, enable “AnkiDroid API” in AnkiDroid → Settings → Advanced.",
+            13f, TEXT_SECONDARY, false
+        ))
+        page.addView(ankiCard)
+        addGap(page, 20)
+
+        page.addView(button("Save settings", ACCENT) {
+            saveSettings()
+        }, fullButtonParams())
+        addGap(page, 10)
+        page.addView(text(
+            "All settings and review progress stay on this phone. Anki Gate does not upload your cards.",
+            12f, TEXT_SECONDARY, false
+        ))
+    }
+
+    private data class LaunchableApp(val packageName: String, val label: String)
+
+    @Suppress("DEPRECATION")
+    private fun queryLaunchableApps(): List<LaunchableApp> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val matches = packageManager.queryIntentActivities(intent, 0)
+        val unique = linkedMapOf<String, LaunchableApp>()
+        for (resolveInfo in matches) {
+            val packageName = resolveInfo.activityInfo.packageName
+            if (packageName == this.packageName || packageName == "com.ichi2.anki") continue
+            if (!unique.containsKey(packageName)) {
+                val label = resolveInfo.loadLabel(packageManager).toString()
+                unique[packageName] = LaunchableApp(packageName, label)
+            }
+        }
+        return unique.values.sortedBy { it.label.lowercase() }
+    }
+
+    private fun saveSettings() {
+        val goal = goalInput.text.toString().trim().toIntOrNull()?.coerceIn(1, 200) ?: 10
+        val minutes = unlockInput.text.toString().trim().toIntOrNull()?.coerceIn(1, 180) ?: 10
+        prefs.goalCount = goal
+        prefs.unlockMinutes = minutes
+        prefs.countHard = countHardSwitch.isChecked
+        prefs.setSelectedPackages(appBoxes.filterValues { it.isChecked }.keys)
+        Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+        updateServiceStatus()
+    }
+
+    private fun updateServiceStatus() {
+        val enabled = try {
+            val enabledServices = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            val expected = ComponentName(this, LockAccessibilityService::class.java).flattenToString()
+            enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
+        } catch (_: Exception) {
+            false
+        }
+
+        serviceStatus.text = if (enabled) {
+            "Blocking service is enabled"
+        } else {
+            "Blocking service is off — enable it below"
+        }
+        serviceStatus.setTextColor(if (enabled) GREEN else ORANGE)
+    }
+
+    private fun openAnkiDroid() {
+        val intent = packageManager.getLaunchIntentForPackage("com.ichi2.anki")
+        if (intent == null) {
+            Toast.makeText(this, "AnkiDroid is not installed.", Toast.LENGTH_SHORT).show()
+        } else {
+            startActivity(intent)
+        }
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = GradientDrawable().apply {
+            setColor(CARD)
+            cornerRadius = dp(18).toFloat()
+        }
+    }
+
+    private fun inputRow(label: String, input: EditText): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text(label, 14f, TEXT_MAIN, false),
+                LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(input, LinearLayout.LayoutParams(dp(92), dp(48)))
+        }
+
+    private fun numberInput(value: String): EditText = EditText(this).apply {
+        setText(value)
+        inputType = InputType.TYPE_CLASS_NUMBER
+        setSingleLine(true)
+        textSize = 16f
+        gravity = Gravity.CENTER
+        setTextColor(TEXT_MAIN)
+        setPadding(dp(8), 0, dp(8), 0)
+        background = GradientDrawable().apply {
+            setColor(BACKGROUND)
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), BORDER)
+        }
+    }
+
+    private fun text(value: String, size: Float, color: Int, bold: Boolean): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setLineSpacing(dp(3).toFloat(), 1.0f)
+        }
+
+    private fun button(label: String, color: Int, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = dp(13).toFloat()
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+
+    private fun addGap(parent: LinearLayout, height: Int) {
+        parent.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
+    }
+
+    private fun fullButtonParams() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+    )
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    companion object {
+        private const val BACKGROUND = 0xFFF5F6FB.toInt()
+        private const val CARD = 0xFFFFFFFF.toInt()
+        private const val TEXT_MAIN = 0xFF1D2230.toInt()
+        private const val TEXT_SECONDARY = 0xFF60687B.toInt()
+        private const val BORDER = 0xFFD7DBE7.toInt()
+        private const val ACCENT = 0xFF575CE5.toInt()
+        private const val GREEN = 0xFF21845D.toInt()
+        private const val ORANGE = 0xFF9C6326.toInt()
+        private const val PANEL = 0xFF34394A.toInt()
+    }
+}
