@@ -49,11 +49,17 @@ class LockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val nextPackage = event?.packageName?.toString()
-        if (nextPackage.isNullOrBlank()) return
+        if (nextPackage.isNullOrBlank() || nextPackage == packageName) return
 
-        // Accessibility overlays can cause window events associated with this package.
-        // Do not treat the gate's own overlay as the foreground app and remove itself.
-        if (overlay != null && nextPackage == packageName) return
+        // System UI, keyboards, and other transient windows can emit accessibility events
+        // while the user is still in the monitored app. Treat only real launchable apps as
+        // foreground transitions; otherwise an overlay can dismiss itself immediately.
+        val isLaunchableApp = try {
+            packageManager.getLaunchIntentForPackage(nextPackage) != null
+        } catch (_: Exception) {
+            false
+        }
+        if (!isLaunchableApp) return
 
         foregroundPackage = nextPackage
         enforceGate()
