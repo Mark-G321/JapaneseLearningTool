@@ -186,8 +186,16 @@ class MainActivity : Activity() {
         mediaFolderStatus = text(mediaFolderStatusMessage(), 13f, TEXT_SECONDARY, false)
         ankiCard.addView(mediaFolderStatus)
         addGap(ankiCard, 8)
-        ankiCard.addView(button("Choose collection.media folder", PANEL) {
+        ankiCard.addView(button("Choose collection.media folder (if accessible)", PANEL) {
             chooseMediaFolder()
+        }, fullButtonParams())
+        addGap(ankiCard, 8)
+        ankiCard.addView(button("Choose exported .apkg fallback", PANEL) {
+            chooseMediaApkg()
+        }, fullButtonParams())
+        addGap(ankiCard, 8)
+        ankiCard.addView(button("Test media access", PANEL) {
+            Toast.makeText(this, mediaAccessDiagnostic(), Toast.LENGTH_LONG).show()
         }, fullButtonParams())
         page.addView(ankiCard)
         addGap(page, 20)
@@ -291,12 +299,22 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun mediaFolderStatusMessage(): String =
-        if (prefs.mediaTreeUri.isBlank()) {
-            "For audio cards, choose AnkiDroid's collection.media folder once. This grants read access only."
-        } else {
-            "Anki media folder selected. Audio markers will be rendered as playable controls."
-        }
+    private fun mediaFolderStatusMessage(): String = when {
+        prefs.mediaApkgUri.isNotBlank() -> "An .apkg media fallback is selected. Re-export it after media changes."
+        prefs.mediaTreeUri.isNotBlank() -> "A media folder URI is selected; direct AnkiDroid paths are also tested."
+        else -> "Audio access will test AnkiDroid's configured path first. If Android blocks it, select an exported .apkg fallback."
+    }
+
+    private fun mediaAccessDiagnostic(): String {
+        val configured = java.io.File("/storage/emulated/0/Android/data/com.ichi2.anki/files/AnkiDroid/collection.media")
+        val legacy = java.io.File("/storage/emulated/0/AnkiDroid/collection.media")
+        val configuredFiles = configured.list()?.size ?: -1
+        val legacyFiles = legacy.list()?.size ?: -1
+        return "Configured path: exists=" + configured.isDirectory + ", readable=" + configured.canRead() +
+            ", files=" + configuredFiles + ". Legacy path: exists=" + legacy.isDirectory +
+            ", readable=" + legacy.canRead() + ", files=" + legacyFiles +
+            ". APKG fallback: " + if (prefs.mediaApkgUri.isBlank()) "not selected." else "selected."
+    }
 
     private fun updateMediaFolderStatus() {
         if (::mediaFolderStatus.isInitialized) mediaFolderStatus.text = mediaFolderStatusMessage()
@@ -313,20 +331,38 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun chooseMediaApkg() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_MEDIA_APKG)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not open file picker.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     @Deprecated("Use Activity Result APIs when the project adopts AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_MEDIA_FOLDER) return
+        if (requestCode != REQUEST_MEDIA_FOLDER && requestCode != REQUEST_MEDIA_APKG) return
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) return
         try {
             val readFlags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
             contentResolver.takePersistableUriPermission(uri, readFlags)
-            prefs.mediaTreeUri = uri.toString()
+            if (requestCode == REQUEST_MEDIA_FOLDER) {
+                prefs.mediaTreeUri = uri.toString()
+                Toast.makeText(this, "Anki media folder saved.", Toast.LENGTH_SHORT).show()
+            } else {
+                prefs.mediaApkgUri = uri.toString()
+                Toast.makeText(this, "APKG fallback saved.", Toast.LENGTH_LONG).show()
+            }
             updateMediaFolderStatus()
-            Toast.makeText(this, "Anki media folder saved.", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
-            Toast.makeText(this, "Folder access could not be saved. Try choosing it again.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Access could not be saved. Try selecting it again.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -420,5 +456,6 @@ class MainActivity : Activity() {
         private const val PANEL = 0xFF34394A.toInt()
         private const val REQUEST_ANKI_PERMISSION = 1101
         private const val REQUEST_MEDIA_FOLDER = 1102
+        private const val REQUEST_MEDIA_APKG = 1103
     }
 }

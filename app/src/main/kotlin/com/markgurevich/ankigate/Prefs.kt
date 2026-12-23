@@ -30,6 +30,10 @@ class GatePrefs(context: Context) {
         get() = prefs.getString(KEY_MEDIA_TREE_URI, "").orEmpty()
         set(value) { prefs.edit().putString(KEY_MEDIA_TREE_URI, value).apply() }
 
+    var mediaApkgUri: String
+        get() = prefs.getString(KEY_MEDIA_APKG_URI, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_MEDIA_APKG_URI, value).apply() }
+
     val reviewProgressCount: Int
         get() = prefs.getInt(KEY_PROGRESS_COUNT, 0).coerceAtLeast(0)
 
@@ -63,6 +67,7 @@ class GatePrefs(context: Context) {
         private const val KEY_BLOCKING_ENABLED = "blocking_enabled"
         private const val KEY_UNLOCK_UNTIL = "unlock_until_millis"
         private const val KEY_MEDIA_TREE_URI = "media_tree_uri"
+        private const val KEY_MEDIA_APKG_URI = "media_apkg_uri"
         private const val KEY_PROGRESS_COUNT = "review_progress_count"
         private const val KEY_COUNTED_KEYS = "counted_card_keys"
         private const val KEY_SELECTED_PACKAGES = "selected_packages"

@@ -22,6 +22,10 @@ import android.util.TypedValue
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.util.zip.ZipFile
+import org.json.JSONObject
 
 class LockAccessibilityService : AccessibilityService() {
     private lateinit var prefs: GatePrefs
@@ -566,38 +570,81 @@ class LockAccessibilityService : AccessibilityService() {
 
     private fun openMediaResponse(fileName: String): WebResourceResponse {
         val empty = { emptyMediaResponse() }
-        val savedTree = prefs.mediaTreeUri
-        if (savedTree.isBlank() || fileName.isBlank() || fileName.contains('/')) return empty()
+        if (fileName.isBlank() || fileName.contains('/') || fileName.contains("..")) return empty()
 
-        return try {
-            val treeUri = Uri.parse(savedTree)
-            val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocumentId)
-            val projection = arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME
-            )
-            var matchingDocumentUri: Uri? = null
-            contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                if (idColumn >= 0 && nameColumn >= 0) {
-                    while (cursor.moveToNext()) {
-                        if (cursor.getString(nameColumn) == fileName) {
-                            matchingDocumentUri = DocumentsContract.buildDocumentUriUsingTree(
-                                treeUri,
-                                cursor.getString(idColumn)
-                            )
-                            break
+        val directCandidates = listOf(
+            File("/storage/emulated/0/Android/data/com.ichi2.anki/files/AnkiDroid/collection.media", fileName),
+            File("/storage/emulated/0/AnkiDroid/collection.media", fileName)
+        )
+        for (file in directCandidates) {
+            try {
+                if (file.isFile && file.canRead()) {
+                    return WebResourceResponse(audioMimeType(fileName), null, FileInputStream(file))
+                }
+            } catch (_: Exception) { }
+        }
+
+        val savedTree = prefs.mediaTreeUri
+        if (savedTree.isNotBlank()) {
+            try {
+                val treeUri = Uri.parse(savedTree)
+                val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocumentId)
+                val projection = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                )
+                var matchingDocumentUri: Uri? = null
+                contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    if (idColumn >= 0 && nameColumn >= 0) {
+                        while (cursor.moveToNext()) {
+                            if (cursor.getString(nameColumn) == fileName) {
+                                matchingDocumentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idColumn))
+                                break
+                            }
                         }
                     }
                 }
-            }
-            val stream = matchingDocumentUri?.let { contentResolver.openInputStream(it) } ?: return empty()
-            WebResourceResponse(audioMimeType(fileName), null, stream)
-        } catch (_: Exception) {
-            empty()
+                val stream = matchingDocumentUri?.let { contentResolver.openInputStream(it) }
+                if (stream != null) return WebResourceResponse(audioMimeType(fileName), null, stream)
+            } catch (_: Exception) { }
         }
+        return openApkgMediaResponse(fileName) ?: empty()
+    }
+
+    private fun openApkgMediaResponse(fileName: String): WebResourceResponse? {
+        val savedApkg = prefs.mediaApkgUri
+        if (savedApkg.isBlank()) return null
+        return try {
+            val cached = File(cacheDir, "anki_gate_media_fallback_" + savedApkg.hashCode() + ".apkg")
+            if (!cached.isFile || cached.length() == 0L) {
+                contentResolver.openInputStream(Uri.parse(savedApkg))?.use { input ->
+                    cached.outputStream().use { output -> input.copyTo(output) }
+                } ?: return null
+            }
+            ZipFile(cached).use { zip ->
+                val mediaEntry = zip.getEntry("media") ?: return null
+                val mediaJson = zip.getInputStream(mediaEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val mediaMap = JSONObject(mediaJson)
+                var storedName: String? = null
+                val keys = mediaMap.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (mediaMap.optString(key) == fileName) {
+                        storedName = key
+                        break
+                    }
+                }
+                val entry = storedName?.let { zip.getEntry(it) } ?: return null
+                val mediaCopy = File(cacheDir, "anki_gate_audio_" + fileName.hashCode() + "." + fileName.substringAfterLast('.', "bin"))
+                zip.getInputStream(entry).use { input ->
+                    mediaCopy.outputStream().use { output -> input.copyTo(output) }
+                }
+                WebResourceResponse(audioMimeType(fileName), null, FileInputStream(mediaCopy))
+            }
+        } catch (_: Exception) { null }
     }
 
     private fun emptyMediaResponse(): WebResourceResponse =

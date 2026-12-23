@@ -40,3 +40,9 @@ No network permission is requested by the app. Preferences, selected package nam
 The reviewer displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Audio playback requires the one-time `collection.media` folder selection described above. Images and JavaScript-heavy templates may still not render completely. Android Accessibility services and background app behavior vary by device, so test Instagram blocking, turning the master switch off, returning from AnkiDroid, and unlock expiration on your phone before relying on it.
 
 The first APK was built before a persistent signing key was configured. Installing v0.1.2 over that first APK may be rejected as an update; if Android reports a signature conflict, uninstall the old Anki Gate once, install v0.1.2, and then future builds should update in place.
+
+
+### Audio access fallback (v0.1.4)
+- Anki Gate first tests the configured AnkiDroid media path and the legacy `/storage/emulated/0/AnkiDroid/collection.media` path, then a user-selected folder URI.
+- If Android blocks direct access, export the relevant deck from AnkiDroid as an `.apkg` with media included, save it somewhere like Downloads, then choose **Choose exported .apkg fallback** in Anki Gate. Re-export after adding/updating audio.
+- **Test media access** reports whether the direct paths are visible to Anki Gate. A hardcoded path cannot bypass Android's protected app-data restrictions.
