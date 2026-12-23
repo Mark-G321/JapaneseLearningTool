@@ -399,7 +399,7 @@ class LockAccessibilityService : AccessibilityService() {
         setTextColor(foreground)
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(12), dp(14), dp(12))
-        background = GradientDrawable().apply {
+        this.background = GradientDrawable().apply {
             setColor(background)
             cornerRadius = dp(14).toFloat()
         }
