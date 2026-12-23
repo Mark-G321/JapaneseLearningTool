@@ -299,11 +299,11 @@ class LockAccessibilityService : AccessibilityService() {
             error is SecurityException || raw.contains("permission", ignoreCase = true) ->
                 "Open Anki Gate settings and tap Grant AnkiDroid API permission. Then enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins, and retry."
             raw.contains("provider", ignoreCase = true) || raw.contains("authority", ignoreCase = true) ->
-                "Open AnkiDroid once, finish its setup, and enable its API in Settings → Advanced."
+                "Open Anki Gate settings and tap Grant AnkiDroid API permission, then enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins."
             raw.isBlank() ->
                 "Check that AnkiDroid is installed, grant its API permission in Anki Gate settings, and enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins."
             else ->
-                raw.take(240) + "\n\nCheck AnkiDroid Settings → Advanced → Enable AnkiDroid API."
+                raw.take(240) + "\n\nCheck Anki Gate's API permission and enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins."
         }
     }
 
