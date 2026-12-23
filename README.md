@@ -20,7 +20,9 @@ If Android warns that the APK is from an unknown source, allow installation for 
 - **Again** never counts. **Good** and **Easy** count once per unique card in a batch. **Hard** is optional and off by default.
 - A successful batch unlocks the selected apps for the configured number of minutes.
 - The unlock expires even if the selected app stays in the foreground.
+- The master **Block selected apps** switch is off by default and can disable the gate immediately.
 - The gate screen has no direct settings shortcut. Android Settings, launchers, core system apps, and AnkiDroid are excluded from the blocker list to preserve a recovery path.
+- Foreground app changes are debounced; transient system-window, permission-sheet, and keyboard events are ignored to reduce overlay flickering.
 - Built-in system apps are generally omitted from the selector; user-installed distractions and updated apps remain selectable.
 - If no card is currently available, switch to a deck with cards ready to review in AnkiDroid and retry.
 
@@ -32,4 +34,6 @@ The GitHub Actions workflow runs the unit tests and builds a debug-signed APK. I
 
 No network permission is requested by the app. Preferences, selected package names, and the current batch's counted card IDs stay on the phone. Anki Gate needs Android Accessibility access to place a blocking overlay over selected apps and AnkiDroid's API permission to read scheduled cards and record grades.
 
-The reviewer currently displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Some cards that rely on local media files, audio, or JavaScript-heavy templates may not render completely in this first version. Android Accessibility services and background app behavior vary by device, so test Instagram blocking, returning from AnkiDroid, and unlock expiration on your phone before relying on it.
+The reviewer currently displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Some cards that rely on local media files, audio, or JavaScript-heavy templates may not render completely in this first version. Android Accessibility services and background app behavior vary by device, so test Instagram blocking, turning the master switch off, returning from AnkiDroid, and unlock expiration on your phone before relying on it.
+
+The first APK was built before a persistent signing key was configured. Installing v0.1.2 over that first APK may be rejected as an update; if Android reports a signature conflict, uninstall the old Anki Gate once, install v0.1.2, and then future builds should update in place.
