@@ -46,3 +46,10 @@ The first APK was built before a persistent signing key was configured. Installi
 - Anki Gate first tests the configured AnkiDroid media path and the legacy `/storage/emulated/0/AnkiDroid/collection.media` path, then a user-selected folder URI.
 - If Android blocks direct access, export the relevant deck from AnkiDroid as an `.apkg` with media included, save it somewhere like Downloads, then choose **Choose exported .apkg fallback** in Anki Gate. Re-export after adding/updating audio.
 - **Test media access** reports whether the direct paths are visible to Anki Gate. A hardcoded path cannot bypass Android's protected app-data restrictions.
+
+
+### Audio, TTS, and display sizing (v0.1.8)
+- The review overlay is sized to the usable display area between Android's status and navigation bars.
+- Media responses include byte-range support for the WebView audio player, including seeking and duration detection. The resolver checks the configured folder, AnkiDroid's path, and the selected `.apkg`.
+- Anki's `[anki:tts lang=... ]...[/anki:tts]` markup is converted into a Play speech control backed by Android's installed TTS engine.
+- While the gate is visible, Anki Gate requests temporary exclusive audio focus so apps that respect Android audio focus pause or duck their sound. This is best effort and depends on the underlying app honoring the focus change.

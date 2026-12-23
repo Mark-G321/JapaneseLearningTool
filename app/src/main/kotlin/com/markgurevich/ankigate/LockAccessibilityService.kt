@@ -22,9 +22,17 @@ import android.util.TypedValue
 import android.util.DisplayMetrics
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.speech.tts.TextToSpeech
+import android.text.Html
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FilterInputStream
+import java.io.IOException
+import java.util.Locale
 import java.util.zip.ZipFile
 import org.json.JSONObject
 
@@ -36,6 +44,18 @@ class LockAccessibilityService : AccessibilityService() {
     private var cardStartedAt: Long = 0L
     private var answerVisible = false
     private lateinit var progress: GateProgress
+    private var ttsEngine: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: PendingSpeech? = null
+    private var gateAudioManager: AudioManager? = null
+    private var gateAudioFocusRequest: AudioFocusRequest? = null
+    private var hasGateAudioFocus = false
+
+    private data class PendingSpeech(val language: String, val text: String, val speed: Float)
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS) hasGateAudioFocus = false
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var pendingForegroundPackage: String? = null
@@ -159,6 +179,9 @@ class LockAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(pendingForegroundUpdate)
         pendingForegroundPackage = null
         removeOverlay()
+        ttsEngine?.stop()
+        ttsEngine?.shutdown()
+        ttsEngine = null
         super.onDestroy()
     }
 
@@ -266,12 +289,20 @@ class LockAccessibilityService : AccessibilityService() {
                     request: WebResourceRequest
                 ): WebResourceResponse? {
                     val requestUri = request.url
-                    if (requestUri.host != MEDIA_HOST) return null
-                    val segments = requestUri.pathSegments
-                    if (segments.firstOrNull() != "media" || segments.size != 2) {
+                    if (requestUri.host == MEDIA_HOST) {
+                        val segments = requestUri.pathSegments
+                        if (segments.firstOrNull() != "media" || segments.size != 2) {
+                            return emptyMediaResponse()
+                        }
+                        val rangeHeader = request.requestHeaders.entries
+                            .firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
+                        return openMediaResponse(segments[1], rangeHeader)
+                    }
+                    // Keep card content offline: only local media handled by this service is allowed.
+                    if (requestUri.scheme == "http" || requestUri.scheme == "https") {
                         return emptyMediaResponse()
                     }
-                    return openMediaResponse(segments[1])
+                    return null
                 }
 
                 override fun shouldOverrideUrlLoading(
@@ -287,7 +318,7 @@ class LockAccessibilityService : AccessibilityService() {
             settings.domStorageEnabled = false
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            settings.blockNetworkLoads = true
+            settings.blockNetworkLoads = false
             settings.loadsImagesAutomatically = true
             settings.mediaPlaybackRequiresUserGesture = false
         }
@@ -447,6 +478,14 @@ class LockAccessibilityService : AccessibilityService() {
         }
         val scheme = uri.scheme?.lowercase().orEmpty()
 
+        if (scheme == "ankigate-tts" && uri.host == "speak") {
+            val language = uri.getQueryParameter("lang") ?: "ja-JP"
+            val spokenText = uri.getQueryParameter("text").orEmpty()
+            val speed = uri.getQueryParameter("speed")?.toFloatOrNull() ?: 1.0f
+            speakText(language, spokenText, speed)
+            return true
+        }
+
         // Keep the card's local document and our intercepted media URLs inside WebView.
         if (uri.host == MEDIA_HOST || uri.host == "ankigate.invalid") return false
         if (scheme in setOf("", "javascript", "file", "content", "data", "blob", "about")) return true
@@ -478,6 +517,68 @@ class LockAccessibilityService : AccessibilityService() {
         return true
     }
 
+    private fun speakText(language: String, text: String, speed: Float) {
+        if (text.isBlank()) return
+        pendingSpeech = PendingSpeech(language.replace('_', '-'), text.trim(), speed.coerceIn(0.5f, 2.0f))
+        if (ttsEngine == null) {
+            ttsEngine = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    speakPendingText()
+                } else {
+                    Toast.makeText(this, "Android text-to-speech is unavailable.", Toast.LENGTH_LONG).show()
+                }
+            }
+        } else if (ttsReady) speakPendingText()
+    }
+
+    private fun speakPendingText() {
+        val request = pendingSpeech ?: return
+        pendingSpeech = null
+        val engine = ttsEngine ?: return
+        val result = engine.setLanguage(Locale.forLanguageTag(request.language))
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            Toast.makeText(
+                this,
+                "No installed TTS voice for " + request.language + ". Install its voice data in Android text-to-speech settings.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        engine.setSpeechRate(request.speed)
+        engine.speak(request.text, TextToSpeech.QUEUE_FLUSH, null, "anki-gate-tts-" + System.currentTimeMillis())
+    }
+
+    private fun requestGateAudioFocus() {
+        val manager = getSystemService(AUDIO_SERVICE) as AudioManager
+        gateAudioManager = manager
+        if (gateAudioFocusRequest == null) {
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            gateAudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setAudioAttributes(attributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(audioFocusListener, handler)
+                .setWillPauseWhenDucked(true)
+                .build()
+        }
+        if (!hasGateAudioFocus) {
+            hasGateAudioFocus =
+                manager.requestAudioFocus(gateAudioFocusRequest!!) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
+
+    private fun abandonGateAudioFocus() {
+        val manager = gateAudioManager
+        val request = gateAudioFocusRequest
+        if (manager != null && request != null && hasGateAudioFocus) {
+            manager.abandonAudioFocusRequest(request)
+        }
+        hasGateAudioFocus = false
+    }
+
     private fun leaveReview() {
         currentCard = null
         answerVisible = false
@@ -492,39 +593,57 @@ class LockAccessibilityService : AccessibilityService() {
 
     @Suppress("DEPRECATION")
     private fun replaceOverlay(view: View) {
-        removeOverlay()
+        // Keep audio focus while transitioning between the review, answer, and grade screens.
+        removeOverlay(releaseAudioFocus = false)
+        requestGateAudioFocus()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        // Size the accessibility window to the app-safe display area rather than drawing
-        // over the system navigation area; Home/Back taps must remain available.
         val displayMetrics = DisplayMetrics()
-        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getMetrics(displayMetrics)
+        wm.defaultDisplay.getRealMetrics(displayMetrics)
+        val statusBarHeight = systemBarHeight("status_bar_height")
+        val navigationBarHeight = maxOf(
+            systemBarHeight("navigation_bar_height"),
+            systemBarHeight("navigation_bar_gesture_height")
+        )
+        val safeHeight = (displayMetrics.heightPixels - statusBarHeight - navigationBarHeight).coerceAtLeast(1)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            displayMetrics.heightPixels.coerceAtLeast(1),
+            safeHeight,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             0,
             PixelFormat.TRANSLUCENT
         ).apply {
+            // With no layout-in-screen flag, the window starts below the status bar already.
             gravity = Gravity.TOP or Gravity.START
         }
 
         try {
             wm.addView(view, params)
             overlay = view
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             overlay = null
+            abandonGateAudioFocus()
             Toast.makeText(this, "Could not display the gate overlay.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun removeOverlay() {
-        val old = overlay ?: return
-        overlay = null
-        try {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(old)
-        } catch (_: Exception) {
-            // The system may already have removed the accessibility overlay.
+    private fun systemBarHeight(resourceName: String): Int {
+        val resourceId = resources.getIdentifier(resourceName, "dimen", "android")
+        return if (resourceId != 0) {
+            try { resources.getDimensionPixelSize(resourceId) } catch (_: Exception) { 0 }
+        } else 0
+    }
+
+    private fun removeOverlay(releaseAudioFocus: Boolean = true) {
+        val old = overlay
+        if (old != null) {
+            overlay = null
+            try {
+                (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(old)
+            } catch (_: Exception) {
+                // The system may already have removed the accessibility overlay.
+            }
         }
+        if (releaseAudioFocus) abandonGateAudioFocus()
     }
 
     private fun newRoot(): LinearLayout = LinearLayout(this).apply {
@@ -592,9 +711,32 @@ class LockAccessibilityService : AccessibilityService() {
             "<style>html,body{margin:0;padding:0;background:#252936;color:#f6f7fb;font-family:sans-serif;" +
             "font-size:22px;line-height:1.6;overflow-wrap:anywhere}body{padding:20px}" +
             "img,video{max-width:100%;height:auto}audio{display:block;width:100%;max-width:100%;margin:14px 0}" +
+            ".tts-button{display:inline-block;padding:10px 15px;margin:8px 0;border-radius:10px;background:#575ce5;color:white;text-decoration:none}" +
             ".audio-unavailable{font-size:16px;color:#ffcf8b;background:#34394a;padding:12px;border-radius:8px}" +
             "a{color:#a9adff}</style></head><body>" +
-            rewriteMediaReferences(replaceSoundMarkers(content)) + "</body></html>"
+            rewriteMediaReferences(replaceSoundMarkers(replaceTtsMarkers(content))) + "</body></html>"
+    }
+
+    private fun replaceTtsMarkers(content: String): String {
+        val marker = Regex("""(?is)\[anki:tts\s+([^\]]*)\](.*?)\[/anki:tts\]""")
+        return marker.replace(content) { match ->
+            val options = match.groupValues[1]
+            val rawText = match.groupValues[2]
+            val spokenText = Html.fromHtml(rawText, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+            val language = Regex("""(?i)\blang\s*=\s*["']?([^\s"'\]]+)""")
+                .find(options)?.groupValues?.get(1) ?: "ja-JP"
+            val speed = Regex("""(?i)\bspeed\s*=\s*["']?([0-9.]+)""")
+                .find(options)?.groupValues?.get(1) ?: "1.0"
+            val link = Uri.Builder()
+                .scheme("ankigate-tts")
+                .authority("speak")
+                .appendQueryParameter("lang", language)
+                .appendQueryParameter("speed", speed)
+                .appendQueryParameter("text", spokenText)
+                .build()
+                .toString()
+            "<a class=\"tts-button\" href=\"" + htmlEscape(link) + "\">▶ Play speech</a>"
+        }
     }
 
     private fun rewriteMediaReferences(content: String): String {
@@ -635,81 +777,159 @@ class LockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun openMediaResponse(fileName: String): WebResourceResponse {
-        val empty = { emptyMediaResponse() }
-        if (fileName.isBlank() || fileName.contains('/') || fileName.contains("..")) return empty()
+    private fun openMediaResponse(fileName: String, rangeHeader: String?): WebResourceResponse {
+        val file = resolveMediaFile(fileName) ?: return emptyMediaResponse()
+        val length = file.length()
+        if (length <= 0L) return emptyMediaResponse()
 
+        val requestedRange = !rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=", ignoreCase = true)
+        val range = if (requestedRange) parseMediaRange(rangeHeader!!, length) else null
+        if (requestedRange && range == null) {
+            return WebResourceResponse(
+                audioMimeType(fileName), null, 416, "Range Not Satisfiable",
+                mapOf("Content-Range" to "bytes */$length", "Content-Length" to "0", "Accept-Ranges" to "bytes"),
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
+        val start = range?.first ?: 0L
+        val end = range?.last ?: length - 1L
+        val responseLength = end - start + 1L
+        val headers = linkedMapOf(
+            "Content-Type" to audioMimeType(fileName),
+            "Content-Length" to responseLength.toString(),
+            "Accept-Ranges" to "bytes",
+            "Cache-Control" to "no-store"
+        )
+        val status = if (range == null) 200 else 206
+        val reason = if (range == null) "OK" else "Partial Content"
+        if (range != null) headers["Content-Range"] = "bytes $start-$end/$length"
+
+        val stream = FileInputStream(file)
+        stream.channel.position(start)
+        val limited = object : FilterInputStream(stream) {
+            private var remaining = responseLength
+            override fun read(): Int {
+                if (remaining <= 0L) return -1
+                val value = super.read()
+                if (value >= 0) remaining--
+                return value
+            }
+            @Throws(IOException::class)
+            override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                if (remaining <= 0L) return -1
+                val allowed = minOf(count.toLong(), remaining).toInt()
+                val readCount = super.read(buffer, offset, allowed)
+                if (readCount > 0) remaining -= readCount.toLong()
+                return readCount
+            }
+        }
+        return WebResourceResponse(audioMimeType(fileName), null, status, reason, headers, limited)
+    }
+
+    private fun parseMediaRange(header: String, length: Long): LongRange? {
+        val match = Regex("""bytes=(\d*)-(\d*)""", RegexOption.IGNORE_CASE).matchEntire(header.trim()) ?: return null
+        val startText = match.groupValues[1]
+        val endText = match.groupValues[2]
+        val start: Long
+        val end: Long
+        if (startText.isEmpty()) {
+            val suffixLength = endText.toLongOrNull()?.takeIf { it > 0L } ?: return null
+            start = (length - suffixLength).coerceAtLeast(0L)
+            end = length - 1L
+        } else {
+            start = startText.toLongOrNull() ?: return null
+            end = if (endText.isEmpty()) length - 1L else (endText.toLongOrNull() ?: return null)
+        }
+        if (start < 0L || start >= length || end < start) return null
+        return start..end.coerceAtMost(length - 1L)
+    }
+
+    private fun resolveMediaFile(fileName: String): File? {
+        if (fileName.isBlank() || fileName.contains('/') || fileName.contains("..")) return null
         val directCandidates = listOf(
             File("/storage/emulated/0/Android/data/com.ichi2.anki/files/AnkiDroid/collection.media", fileName),
             File("/storage/emulated/0/AnkiDroid/collection.media", fileName)
         )
-        for (file in directCandidates) {
-            try {
-                if (file.isFile && file.canRead()) {
-                    return WebResourceResponse(audioMimeType(fileName), null, FileInputStream(file))
-                }
-            } catch (_: Exception) { }
-        }
+        directCandidates.firstOrNull { it.isFile && it.canRead() }?.let { return it }
 
-        val savedTree = prefs.mediaTreeUri
-        if (savedTree.isNotBlank()) {
+        val tree = prefs.mediaTreeUri
+        if (tree.isNotBlank()) {
             try {
-                val treeUri = Uri.parse(savedTree)
-                val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocumentId)
+                val treeUri = Uri.parse(tree)
+                val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
                 val projection = arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME
                 )
-                var matchingDocumentUri: Uri? = null
-                contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                    val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    if (idColumn >= 0 && nameColumn >= 0) {
+                var found: Uri? = null
+                contentResolver.query(children, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    if (idCol >= 0 && nameCol >= 0) {
                         while (cursor.moveToNext()) {
-                            if (cursor.getString(nameColumn) == fileName) {
-                                matchingDocumentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idColumn))
+                            if (cursor.getString(nameCol) == fileName) {
+                                found = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idCol))
                                 break
                             }
                         }
                     }
                 }
-                val stream = matchingDocumentUri?.let { contentResolver.openInputStream(it) }
-                if (stream != null) return WebResourceResponse(audioMimeType(fileName), null, stream)
+                val source = found
+                if (source != null) {
+                    val cached = File(cacheDir, "anki_gate_tree_media_" + fileName.hashCode() + ".bin")
+                    if (!cached.isFile || cached.length() == 0L) {
+                        contentResolver.openInputStream(source)?.use { input ->
+                            cached.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
+                    if (cached.isFile && cached.length() > 0L) return cached
+                }
             } catch (_: Exception) { }
         }
-        return openApkgMediaResponse(fileName) ?: empty()
+        return resolveApkgMediaFile(fileName)
     }
 
-    private fun openApkgMediaResponse(fileName: String): WebResourceResponse? {
-        val savedApkg = prefs.mediaApkgUri
-        if (savedApkg.isBlank()) return null
+    private fun resolveApkgMediaFile(fileName: String): File? {
+        val sourceUri = prefs.mediaApkgUri
+        if (sourceUri.isBlank()) return null
         return try {
-            val cached = File(cacheDir, "anki_gate_media_fallback_" + savedApkg.hashCode() + ".apkg")
-            if (!cached.isFile || cached.length() == 0L) {
-                contentResolver.openInputStream(Uri.parse(savedApkg))?.use { input ->
-                    cached.outputStream().use { output -> input.copyTo(output) }
+            val apkg = File(cacheDir, "anki_gate_media_fallback_" + sourceUri.hashCode() + ".apkg")
+            if (!apkg.isFile || apkg.length() == 0L) {
+                contentResolver.openInputStream(Uri.parse(sourceUri))?.use { input ->
+                    apkg.outputStream().use { output -> input.copyTo(output) }
                 } ?: return null
             }
-            ZipFile(cached).use { zip ->
-                val mediaEntry = zip.getEntry("media") ?: return null
-                val mediaJson = zip.getInputStream(mediaEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val mediaMap = JSONObject(mediaJson)
-                var storedName: String? = null
-                val keys = mediaMap.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    if (mediaMap.optString(key) == fileName) {
-                        storedName = key
-                        break
+            ZipFile(apkg).use { zip ->
+                val mediaIndex = zip.getEntry("media")
+                var stored: String? = null
+                if (mediaIndex != null) {
+                    val indexJson = zip.getInputStream(mediaIndex).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val index = JSONObject(indexJson)
+                    val keys = index.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val value = index.optString(key)
+                        if (value == fileName && zip.getEntry(key) != null) {
+                            stored = key
+                            break
+                        }
+                        if (key == fileName && zip.getEntry(value) != null) {
+                            stored = value
+                            break
+                        }
                     }
                 }
-                val entry = storedName?.let { zip.getEntry(it) } ?: return null
-                val mediaCopy = File(cacheDir, "anki_gate_audio_" + fileName.hashCode() + "." + fileName.substringAfterLast('.', "bin"))
-                zip.getInputStream(entry).use { input ->
-                    mediaCopy.outputStream().use { output -> input.copyTo(output) }
+                if (stored == null && zip.getEntry(fileName) != null) stored = fileName
+                val entry = stored?.let { zip.getEntry(it) } ?: return null
+                val extension = fileName.substringAfterLast('.', "bin").replace(Regex("[^A-Za-z0-9]"), "")
+                val extracted = File(cacheDir, "anki_gate_cached_media_" + sourceUri.hashCode() + "_" + fileName.hashCode() + "." + extension)
+                if (!extracted.isFile || extracted.length() == 0L) {
+                    zip.getInputStream(entry).use { input ->
+                        extracted.outputStream().use { output -> input.copyTo(output) }
+                    }
                 }
-                WebResourceResponse(audioMimeType(fileName), null, FileInputStream(mediaCopy))
+                if (extracted.isFile && extracted.length() > 0L) extracted else null
             }
         } catch (_: Exception) { null }
     }
