@@ -68,6 +68,7 @@ class LockAccessibilityService : AccessibilityService() {
 
     private fun enforceGate() {
         val isMonitoredApp = foregroundPackage.isNotBlank() &&
+            !GatePrefs.isAlwaysAllowedPackage(foregroundPackage) &&
             foregroundPackage != packageName &&
             prefs.selectedPackages().contains(foregroundPackage)
 
@@ -108,10 +109,6 @@ class LockAccessibilityService : AccessibilityService() {
 
         root.addView(actionButton("Start reviewing", ACCENT) {
             startReview()
-        }, centeredButtonParams())
-        addGap(root, 12)
-        root.addView(actionButton("Settings", PANEL_LIGHT, Color.WHITE) {
-            openSettings()
         }, centeredButtonParams())
 
         replaceOverlay(root)
@@ -304,16 +301,6 @@ class LockAccessibilityService : AccessibilityService() {
                 "Check that AnkiDroid is installed, grant its API permission in Anki Gate settings, and enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins."
             else ->
                 raw.take(240) + "\n\nCheck Anki Gate's API permission and enable AnkiDroid API in AnkiDroid → Settings → Advanced → Plugins."
-        }
-    }
-
-    private fun openSettings() {
-        try {
-            startActivity(Intent(this, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            ))
-        } catch (_: Exception) {
-            Toast.makeText(this, "Open Anki Gate from your app drawer to change settings.", Toast.LENGTH_SHORT).show()
         }
     }
 
