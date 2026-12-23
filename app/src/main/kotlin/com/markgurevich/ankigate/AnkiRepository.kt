@@ -83,8 +83,8 @@ object AnkiRepository {
         require(ease in 1..4) { "Unsupported Anki ease." }
         val values = ContentValues().apply {
             put("note_id", card.noteId)
-            put("card_ord", card.ordinal)
-            put("ease", ease)
+            put("ord", card.ordinal)
+            put("answer_ease", ease)
             put("time_taken", elapsedMillis.coerceAtLeast(1L))
         }
         val updated = context.contentResolver.update(scheduleUri, values, null, null)
