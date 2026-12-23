@@ -68,9 +68,21 @@ class LockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val nextPackage = event?.packageName?.toString()
-        if (nextPackage.isNullOrBlank() || nextPackage == packageName) return
+        if (nextPackage.isNullOrBlank()) return
 
         val eventTime = event.eventTime
+        if (nextPackage == packageName) {
+            // When the overlay is absent, this is likely the actual Anki Gate activity
+            // becoming foreground. Do not let the remembered Instagram package re-cover
+            // the settings screen after the master switch is enabled.
+            if (overlay == null && eventTime >= lastAppliedForegroundEventTime) {
+                handler.removeCallbacks(pendingForegroundUpdate)
+                pendingForegroundPackage = null
+                foregroundPackage = packageName
+                lastAppliedForegroundEventTime = eventTime
+            }
+            return
+        }
         if (eventTime < lastAppliedForegroundEventTime) return
 
         // A later event for the already tracked app invalidates a queued transition away
