@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var goalInput: EditText
     private lateinit var unlockInput: EditText
     private lateinit var countHardSwitch: Switch
+    private lateinit var blockingSwitch: Switch
     private val appBoxes = linkedMapOf<String, CheckBox>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,6 +64,33 @@ class MainActivity : Activity() {
             15f, TEXT_SECONDARY, false
         ))
         addGap(page, 22)
+
+        val controlCard = card()
+        controlCard.addView(text("Master switch", 18f, TEXT_MAIN, true))
+        addGap(controlCard, 8)
+        blockingSwitch = Switch(this).apply {
+            text = "Block selected apps"
+            textSize = 15f
+            setTextColor(TEXT_MAIN)
+            isChecked = prefs.blockingEnabled
+            buttonTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            setOnCheckedChangeListener { _, enabled ->
+                prefs.blockingEnabled = enabled
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enabled) "App blocking enabled" else "App blocking disabled",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        controlCard.addView(blockingSwitch)
+        addGap(controlCard, 4)
+        controlCard.addView(text(
+            "This switch applies immediately. Leave it off while configuring or troubleshooting.",
+            13f, TEXT_SECONDARY, false
+        ))
+        page.addView(controlCard)
+        addGap(page, 16)
 
         val serviceCard = card()
         serviceStatus = text("Checking accessibility status…", 15f, TEXT_MAIN, true)
@@ -196,6 +224,7 @@ class MainActivity : Activity() {
         prefs.goalCount = goal
         prefs.unlockMinutes = minutes
         prefs.countHard = countHardSwitch.isChecked
+        prefs.blockingEnabled = blockingSwitch.isChecked
         prefs.setSelectedPackages(appBoxes.filterValues { it.isChecked }.keys)
         Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
         updateServiceStatus()
