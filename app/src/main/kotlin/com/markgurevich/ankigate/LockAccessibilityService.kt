@@ -19,6 +19,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.TypedValue
+import android.util.DisplayMetrics
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
@@ -272,6 +273,15 @@ class LockAccessibilityService : AccessibilityService() {
                     }
                     return openMediaResponse(segments[1])
                 }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest
+                ): Boolean = openCardLink(request.url.toString())
+
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
+                    url?.let(::openCardLink) ?: true
             }
             settings.javaScriptEnabled = false
             settings.domStorageEnabled = false
@@ -429,6 +439,45 @@ class LockAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun openCardLink(rawUrl: String): Boolean {
+        val uri = try {
+            Uri.parse(rawUrl)
+        } catch (_: Exception) {
+            return true
+        }
+        val scheme = uri.scheme?.lowercase().orEmpty()
+
+        // Keep the card's local document and our intercepted media URLs inside WebView.
+        if (uri.host == MEDIA_HOST || uri.host == "ankigate.invalid") return false
+        if (scheme in setOf("", "javascript", "file", "content", "data", "blob", "about")) return true
+
+        return try {
+            val intent = if (scheme == "intent") {
+                Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME)
+            } else {
+                Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(intent)
+            } else {
+                val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                if (!fallbackUrl.isNullOrBlank()) {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))
+                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } else {
+                    Toast.makeText(this, "No installed app can open this card link.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not open this card link.", Toast.LENGTH_SHORT).show()
+        }
+        true
+    }
+
     private fun leaveReview() {
         currentCard = null
         answerVisible = false
@@ -444,11 +493,17 @@ class LockAccessibilityService : AccessibilityService() {
     private fun replaceOverlay(view: View) {
         removeOverlay()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        // Size the accessibility window to the app-safe display area rather than drawing
+        // over the system navigation area; Home/Back taps must remain available.
+        @Suppress("DEPRECATION")
+        val displayMetrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getMetrics(displayMetrics)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            displayMetrics.heightPixels.coerceAtLeast(1),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            0,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
