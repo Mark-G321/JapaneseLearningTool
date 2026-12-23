@@ -39,7 +39,7 @@ class LockAccessibilityService : AccessibilityService() {
     override fun onCreate() {
         super.onCreate()
         prefs = GatePrefs(this)
-        progress = GateProgress(prefs.reviewProgressCount, prefs.countedCardKeys)
+        progress = GateProgress(prefs.reviewProgressCount, prefs.countedCardKeys())
     }
 
     override fun onServiceConnected() {
