@@ -1,0 +1,449 @@
+package com.markgurevich.ankigate
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import android.content.Intent
+import android.net.Uri
+import android.util.TypedValue
+
+class LockAccessibilityService : AccessibilityService() {
+    private lateinit var prefs: GatePrefs
+    private var foregroundPackage: String = ""
+    private var overlay: View? = null
+    private var currentCard: ScheduledCard? = null
+    private var cardStartedAt: Long = 0L
+    private var answerVisible = false
+    private lateinit var progress: GateProgress
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val monitor = object : Runnable {
+        override fun run() {
+            if (::prefs.isInitialized && ::progress.isInitialized) enforceGate()
+            handler.postDelayed(this, 900L)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = GatePrefs(this)
+        progress = GateProgress(prefs.reviewProgressCount, prefs.countedCardKeys())
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        handler.removeCallbacks(monitor)
+        handler.post(monitor)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val nextPackage = event?.packageName?.toString()
+        if (!nextPackage.isNullOrBlank()) {
+            foregroundPackage = nextPackage
+            enforceGate()
+        }
+    }
+
+    override fun onInterrupt() {
+        removeOverlay()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(monitor)
+        removeOverlay()
+        super.onDestroy()
+    }
+
+    private fun enforceGate() {
+        val isMonitoredApp = foregroundPackage.isNotBlank() &&
+            foregroundPackage != packageName &&
+            prefs.selectedPackages().contains(foregroundPackage)
+
+        if (!isMonitoredApp) {
+            removeOverlay()
+            return
+        }
+
+        if (System.currentTimeMillis() < prefs.unlockUntilMillis) {
+            removeOverlay()
+        } else if (overlay == null) {
+            showLockScreen()
+        }
+    }
+
+    private fun showLockScreen() {
+        val root = newRoot()
+        root.gravity = Gravity.CENTER
+
+        root.addView(textView("ANKI GATE", 13f, ACCENT, true, Gravity.CENTER))
+        addGap(root, 16)
+        root.addView(textView("One batch before the scroll", 27f, Color.WHITE, true, Gravity.CENTER))
+        addGap(root, 12)
+        root.addView(textView(
+            "Complete " + prefs.goalCount + " successful Anki reviews to unlock this app.",
+            16f, TEXT_MUTED, false, Gravity.CENTER
+        ))
+        addGap(root, 18)
+
+        val current = progress.successfulCount
+        val progressLabel = if (current > 0) {
+            "Progress saved: " + current + " / " + prefs.goalCount
+        } else {
+            "Again does not count. Good and Easy count once per card."
+        }
+        root.addView(textView(progressLabel, 14f, TEXT_MUTED, false, Gravity.CENTER))
+        addGap(root, 28)
+
+        root.addView(actionButton("Start reviewing", ACCENT) {
+            startReview()
+        }, centeredButtonParams())
+        addGap(root, 12)
+        root.addView(actionButton("Settings", PANEL_LIGHT, Color.WHITE) {
+            openSettings()
+        }, centeredButtonParams())
+
+        replaceOverlay(root)
+    }
+
+    private fun startReview() {
+        try {
+            currentCard = AnkiRepository.nextScheduledCard(this)
+            if (currentCard == null) {
+                showNoCardsScreen()
+                return
+            }
+            cardStartedAt = System.currentTimeMillis()
+            answerVisible = false
+            showReviewScreen()
+        } catch (e: Exception) {
+            showReviewError(explainAnkiError(e))
+        }
+    }
+
+    private fun showReviewScreen() {
+        val card = currentCard ?: run {
+            showLockScreen()
+            return
+        }
+
+        val root = newRoot()
+        root.gravity = Gravity.TOP
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(textView("ANKI REVIEW", 13f, ACCENT, true, Gravity.START),
+            LinearLayout.LayoutParams(0, dp(42), 1f))
+        top.addView(textView("Cancel", 14f, TEXT_MUTED, false, Gravity.END).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                currentCard = null
+                showLockScreen()
+            }
+        }, LinearLayout.LayoutParams(dp(72), dp(42)))
+        root.addView(top)
+
+        val status = "Successful cards: " + progress.successfulCount + " / " + prefs.goalCount
+        root.addView(textView(status, 15f, TEXT_MUTED, false, Gravity.START))
+        addGap(root, 10)
+
+        val web = WebView(this).apply {
+            setBackgroundColor(PANEL)
+            isVerticalScrollBarEnabled = true
+            isHorizontalScrollBarEnabled = false
+            webViewClient = WebViewClient()
+            settings.javaScriptEnabled = false
+            settings.domStorageEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.blockNetworkLoads = true
+            settings.loadsImagesAutomatically = false
+        }
+        val html = if (answerVisible) card.answerHtml else card.questionHtml
+        web.loadDataWithBaseURL(
+            "https://ankigate.invalid/",
+            cardHtml(html),
+            "text/html",
+            "UTF-8",
+            null
+        )
+        root.addView(web, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(12)
+        })
+
+        if (!answerVisible) {
+            root.addView(actionButton("Show answer", ACCENT) {
+                answerVisible = true
+                showReviewScreen()
+            }, fullButtonParams())
+        } else {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            addGradeButton(row, "Again", RED, 1)
+            if (card.buttonCount >= 4) addGradeButton(row, "Hard", ORANGE, 2)
+            addGradeButton(row, "Good", GREEN, 3)
+            addGradeButton(row, "Easy", BLUE, 4)
+            root.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(58)
+            ))
+            addGap(root, 8)
+            val countRule = if (prefs.countHard) "Hard, Good and Easy count once per card."
+                else "Only Good and Easy count. Again and Hard do not."
+            root.addView(textView(countRule, 12f, TEXT_MUTED, false, Gravity.CENTER))
+        }
+
+        replaceOverlay(root)
+    }
+
+    private fun addGradeButton(row: LinearLayout, label: String, color: Int, ease: Int) {
+        val button = actionButton(label, color) { recordGrade(ease) }
+        val lp = LinearLayout.LayoutParams(0, dp(52), 1f)
+        lp.marginEnd = dp(5)
+        if (row.childCount > 0) lp.marginStart = dp(5)
+        row.addView(button, lp)
+    }
+
+    private fun recordGrade(ease: Int) {
+        val card = currentCard ?: return
+        try {
+            AnkiRepository.answerCard(
+                this,
+                card,
+                ease,
+                System.currentTimeMillis() - cardStartedAt
+            )
+
+            progress.record(card.key, ease, prefs.countHard)
+            prefs.saveReviewProgress(progress.successfulCount, progress.countedCardKeys())
+
+            if (progress.successfulCount >= prefs.goalCount) {
+                completeUnlock()
+                return
+            }
+
+            currentCard = null
+            startReview()
+        } catch (e: Exception) {
+            showReviewError(explainAnkiError(e))
+        }
+    }
+
+    private fun completeUnlock() {
+        val minutes = prefs.unlockMinutes
+        prefs.unlockUntilMillis = System.currentTimeMillis() + minutes * 60_000L
+        progress.reset()
+        prefs.saveReviewProgress(0, emptySet())
+        currentCard = null
+        removeOverlay()
+        Toast.makeText(this, "Unlocked for " + minutes + " minutes", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showNoCardsScreen() {
+        val root = newRoot()
+        root.gravity = Gravity.CENTER
+        root.addView(textView("No scheduled cards", 25f, Color.WHITE, true, Gravity.CENTER))
+        addGap(root, 14)
+        root.addView(textView(
+            "AnkiDroid has no available card in its currently selected deck. Select a deck with cards ready to review, then try again.",
+            15f, TEXT_MUTED, false, Gravity.CENTER
+        ))
+        addGap(root, 24)
+        root.addView(actionButton("Try again", ACCENT) { startReview() }, fullButtonParams())
+        addGap(root, 10)
+        root.addView(actionButton("Open AnkiDroid", PANEL_LIGHT) { openAnkiDroid() }, fullButtonParams())
+        addGap(root, 10)
+        root.addView(actionButton("Back", PANEL_LIGHT) { showLockScreen() }, fullButtonParams())
+        replaceOverlay(root)
+    }
+
+    private fun showReviewError(message: String) {
+        currentCard = null
+        val root = newRoot()
+        root.gravity = Gravity.CENTER
+        root.addView(textView("Could not load Anki", 25f, Color.WHITE, true, Gravity.CENTER))
+        addGap(root, 12)
+        root.addView(textView(message, 14f, TEXT_MUTED, false, Gravity.CENTER))
+        addGap(root, 22)
+        root.addView(actionButton("Retry", ACCENT) { startReview() }, fullButtonParams())
+        addGap(root, 10)
+        root.addView(actionButton("Open AnkiDroid", PANEL_LIGHT) { openAnkiDroid() }, fullButtonParams())
+        addGap(root, 10)
+        root.addView(actionButton("Back to gate", PANEL_LIGHT) { showLockScreen() }, fullButtonParams())
+        replaceOverlay(root)
+    }
+
+    private fun explainAnkiError(error: Exception): String {
+        val raw = error.message.orEmpty()
+        return when {
+            !AnkiRepository.isInstalled(this) ->
+                "Install AnkiDroid first. Your cards stay in AnkiDroid."
+            error is SecurityException || raw.contains("permission", ignoreCase = true) ->
+                "Allow the AnkiDroid API in AnkiDroid settings (Settings → Advanced), then retry."
+            raw.contains("provider", ignoreCase = true) || raw.contains("authority", ignoreCase = true) ->
+                "Open AnkiDroid once, finish its setup, and enable its API in Settings → Advanced."
+            raw.isBlank() ->
+                "Check that AnkiDroid is installed, set up, and has API access enabled in Settings → Advanced."
+            else ->
+                raw.take(240) + "\n\nCheck AnkiDroid Settings → Advanced → Enable AnkiDroid API."
+        }
+    }
+
+    private fun openSettings() {
+        try {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            ))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Open Anki Gate from your app drawer to change settings.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openAnkiDroid() {
+        try {
+            val launch = packageManager.getLaunchIntentForPackage("com.ichi2.anki")
+            if (launch == null) {
+                Toast.makeText(this, "AnkiDroid is not installed.", Toast.LENGTH_SHORT).show()
+            } else {
+                currentCard = null
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not open AnkiDroid.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun replaceOverlay(view: View) {
+        removeOverlay()
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        try {
+            wm.addView(view, params)
+            overlay = view
+        } catch (e: Exception) {
+            overlay = null
+            Toast.makeText(this, "Could not display the gate overlay.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun removeOverlay() {
+        val old = overlay ?: return
+        overlay = null
+        try {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(old)
+        } catch (_: Exception) {
+            // The system may already have removed the accessibility overlay.
+        }
+    }
+
+    private fun newRoot(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(22), dp(24), dp(22), dp(24))
+        setBackgroundColor(BACKGROUND)
+        isClickable = true
+        isFocusable = true
+    }
+
+    private fun textView(
+        text: String,
+        size: Float,
+        color: Int,
+        bold: Boolean,
+        gravity: Int
+    ): TextView = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(color)
+        this.gravity = gravity
+        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        includeFontPadding = true
+        setLineSpacing(dp(3).toFloat(), 1.0f)
+    }
+
+    private fun actionButton(
+        label: String,
+        background: Int,
+        foreground: Int = Color.WHITE,
+        action: () -> Unit
+    ): TextView = TextView(this).apply {
+        text = label
+        textSize = 15f
+        setTextColor(foreground)
+        gravity = Gravity.CENTER
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = GradientDrawable().apply {
+            setColor(background)
+            cornerRadius = dp(14).toFloat()
+        }
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { action() }
+        contentDescription = label
+    }
+
+    private fun addGap(parent: LinearLayout, height: Int) {
+        parent.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
+    }
+
+    private fun centeredButtonParams() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+    ).apply {
+        leftMargin = dp(18)
+        rightMargin = dp(18)
+    }
+
+    private fun fullButtonParams() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+    )
+
+    private fun cardHtml(content: String): String {
+        return "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>" +
+            "<style>html,body{margin:0;padding:0;background:#252936;color:#f6f7fb;font-family:sans-serif;" +
+            "font-size:22px;line-height:1.6;overflow-wrap:anywhere}body{padding:20px}" +
+            "img,video{max-width:100%;height:auto}a{color:#a9adff}</style></head><body>" +
+            content + "</body></html>"
+    }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    companion object {
+        private const val BACKGROUND = 0xFF171923.toInt()
+        private const val PANEL = 0xFF252936.toInt()
+        private const val PANEL_LIGHT = 0xFF34394A.toInt()
+        private const val TEXT_MUTED = 0xFFB8BDCE.toInt()
+        private const val ACCENT = 0xFF575CE5.toInt()
+        private const val RED = 0xFFB43B47.toInt()
+        private const val ORANGE = 0xFF9C6326.toInt()
+        private const val GREEN = 0xFF21845D.toInt()
+        private const val BLUE = 0xFF315FC6.toInt()
+    }
+}
