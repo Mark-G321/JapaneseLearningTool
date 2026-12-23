@@ -9,7 +9,8 @@ An Android app that puts a short Anki review batch between you and selected dist
 3. Open **Anki Gate**, tap **Grant AnkiDroid API permission**, and allow the Android permission prompt.
 4. In AnkiDroid, open **Settings → Advanced → Plugins** and enable **AnkiDroid API**.
 5. In Anki Gate, set your batch size and unlock duration, and choose the apps to gate.
-6. Tap **Open Accessibility settings** and enable **Anki Gate** under installed accessibility services.
+6. For audio cards, tap **Choose collection.media folder** in Anki Gate and select AnkiDroid's `collection.media` directory (usually inside the `AnkiDroid` folder). This is a one-time, read-only folder grant.
+7. Tap **Open Accessibility settings** and enable **Anki Gate** under installed accessibility services.
 
 If Android warns that the APK is from an unknown source, allow installation for the browser or file manager you used to open it.
 
@@ -21,7 +22,9 @@ If Android warns that the APK is from an unknown source, allow installation for 
 - A successful batch unlocks the selected apps for the configured number of minutes.
 - The unlock expires even if the selected app stays in the foreground.
 - The master **Block selected apps** switch is off by default and can disable the gate immediately.
-- The gate screen has no direct settings shortcut. Android Settings, launchers, core system apps, and AnkiDroid are excluded from the blocker list to preserve a recovery path.
+- During review, **Leave review** returns to the Android home screen without grading the current card or unlocking selected apps. The Android navigation area is no longer covered by the overlay.
+- Audio markers (`[sound:...]`) are converted into playable controls. To read files safely on modern Android, select `collection.media` once in settings; Anki Gate stores only the folder URI and a read-only access grant.
+- Android Settings, launchers, core system apps, and AnkiDroid are excluded from the blocker list to preserve a recovery path.
 - Foreground app changes are debounced; transient system-window, permission-sheet, and keyboard events are ignored to reduce overlay flickering.
 - Built-in system apps are generally omitted from the selector; user-installed distractions and updated apps remain selectable.
 - If no card is currently available, switch to a deck with cards ready to review in AnkiDroid and retry.
@@ -34,6 +37,6 @@ The GitHub Actions workflow runs the unit tests and builds a debug-signed APK. I
 
 No network permission is requested by the app. Preferences, selected package names, and the current batch's counted card IDs stay on the phone. Anki Gate needs Android Accessibility access to place a blocking overlay over selected apps and AnkiDroid's API permission to read scheduled cards and record grades.
 
-The reviewer currently displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Some cards that rely on local media files, audio, or JavaScript-heavy templates may not render completely in this first version. Android Accessibility services and background app behavior vary by device, so test Instagram blocking, turning the master switch off, returning from AnkiDroid, and unlock expiration on your phone before relying on it.
+The reviewer displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Audio playback requires the one-time `collection.media` folder selection described above. Images and JavaScript-heavy templates may still not render completely. Android Accessibility services and background app behavior vary by device, so test Instagram blocking, turning the master switch off, returning from AnkiDroid, and unlock expiration on your phone before relying on it.
 
 The first APK was built before a persistent signing key was configured. Installing v0.1.2 over that first APK may be rejected as an update; if Android reports a signature conflict, uninstall the old Anki Gate once, install v0.1.2, and then future builds should update in place.

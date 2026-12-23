@@ -16,7 +16,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.TypedValue
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
 
 class LockAccessibilityService : AccessibilityService() {
     private lateinit var prefs: GatePrefs
@@ -235,14 +240,11 @@ class LockAccessibilityService : AccessibilityService() {
         }
         top.addView(textView("ANKI REVIEW", 13f, ACCENT, true, Gravity.START),
             LinearLayout.LayoutParams(0, dp(42), 1f))
-        top.addView(textView("Cancel", 14f, TEXT_MUTED, false, Gravity.END).apply {
+        top.addView(textView("Leave review", 13f, TEXT_MUTED, false, Gravity.END).apply {
             isClickable = true
             isFocusable = true
-            setOnClickListener {
-                currentCard = null
-                showLockScreen()
-            }
-        }, LinearLayout.LayoutParams(dp(72), dp(42)))
+            setOnClickListener { leaveReview() }
+        }, LinearLayout.LayoutParams(dp(112), dp(42)))
         root.addView(top)
 
         val status = "Successful cards: " + progress.successfulCount + " / " + prefs.goalCount
@@ -253,13 +255,27 @@ class LockAccessibilityService : AccessibilityService() {
             setBackgroundColor(PANEL)
             isVerticalScrollBarEnabled = true
             isHorizontalScrollBarEnabled = false
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest
+                ): WebResourceResponse? {
+                    val requestUri = request.url
+                    if (requestUri.host != MEDIA_HOST) return null
+                    val segments = requestUri.pathSegments
+                    if (segments.firstOrNull() != "media" || segments.size != 2) {
+                        return emptyMediaResponse()
+                    }
+                    return openMediaResponse(segments[1])
+                }
+            }
             settings.javaScriptEnabled = false
             settings.domStorageEnabled = false
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.blockNetworkLoads = true
             settings.loadsImagesAutomatically = false
+            settings.mediaPlaybackRequiresUserGesture = false
         }
         val html = if (answerVisible) card.answerHtml else card.questionHtml
         web.loadDataWithBaseURL(
@@ -409,6 +425,18 @@ class LockAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun leaveReview() {
+        currentCard = null
+        answerVisible = false
+        if (!performGlobalAction(GLOBAL_ACTION_HOME)) {
+            Toast.makeText(
+                this,
+                "Could not return to Home. Use your Android Home button or gesture.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private fun replaceOverlay(view: View) {
         removeOverlay()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -416,8 +444,7 @@ class LockAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -506,15 +533,98 @@ class LockAccessibilityService : AccessibilityService() {
         return "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>" +
             "<style>html,body{margin:0;padding:0;background:#252936;color:#f6f7fb;font-family:sans-serif;" +
             "font-size:22px;line-height:1.6;overflow-wrap:anywhere}body{padding:20px}" +
-            "img,video{max-width:100%;height:auto}a{color:#a9adff}</style></head><body>" +
-            content + "</body></html>"
+            "img,video{max-width:100%;height:auto}audio{display:block;width:100%;max-width:100%;margin:14px 0}" +
+            ".audio-unavailable{font-size:16px;color:#ffcf8b;background:#34394a;padding:12px;border-radius:8px}" +
+            "a{color:#a9adff}</style></head><body>" +
+            replaceSoundMarkers(content) + "</body></html>"
     }
+
+    private fun replaceSoundMarkers(content: String): String {
+        val soundTag = Regex("""\[sound:([^\]]+)\]""", RegexOption.IGNORE_CASE)
+        if (prefs.mediaTreeUri.isBlank()) {
+            return soundTag.replace(content) { match ->
+                val name = htmlEscape(match.groupValues[1].trim())
+                "<div class=\"audio-unavailable\">Audio file: " + name +
+                    "<br/>To play audio, open Anki Gate settings and choose the collection.media folder.</div>"
+            }
+        }
+
+        var autoplayAssigned = false
+        return soundTag.replace(content) { match ->
+            val fileName = match.groupValues[1].trim()
+            val autoPlay = if (!autoplayAssigned) {
+                autoplayAssigned = true
+                " autoplay"
+            } else {
+                ""
+            }
+            val url = "https://" + MEDIA_HOST + "/media/" + Uri.encode(fileName)
+            "<audio controls" + autoPlay + " preload=\"auto\" src=\"" +
+                htmlEscape(url) + "\">Audio playback is not supported.</audio>"
+        }
+    }
+
+    private fun openMediaResponse(fileName: String): WebResourceResponse {
+        val empty = { emptyMediaResponse() }
+        val savedTree = prefs.mediaTreeUri
+        if (savedTree.isBlank() || fileName.isBlank() || fileName.contains('/')) return empty()
+
+        return try {
+            val treeUri = Uri.parse(savedTree)
+            val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocumentId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            )
+            var matchingDocumentUri: Uri? = null
+            contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idColumn >= 0 && nameColumn >= 0) {
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(nameColumn) == fileName) {
+                            matchingDocumentUri = DocumentsContract.buildDocumentUriUsingTree(
+                                treeUri,
+                                cursor.getString(idColumn)
+                            )
+                            break
+                        }
+                    }
+                }
+            }
+            val stream = matchingDocumentUri?.let { contentResolver.openInputStream(it) } ?: return empty()
+            WebResourceResponse(audioMimeType(fileName), null, stream)
+        } catch (_: Exception) {
+            empty()
+        }
+    }
+
+    private fun emptyMediaResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+
+    private fun audioMimeType(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
+        "mp3" -> "audio/mpeg"
+        "m4a", "mp4", "aac" -> "audio/mp4"
+        "wav" -> "audio/wav"
+        "ogg", "oga", "opus" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "webm" -> "audio/webm"
+        else -> "application/octet-stream"
+    }
+
+    private fun htmlEscape(value: String): String =
+        value.replace("&", "&amp;")
+            .replace("\"", "&quot;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
         private const val FOREGROUND_DEBOUNCE_MS = 250L
+        private const val MEDIA_HOST = "ankigate.invalid"
         private val TRANSIENT_WINDOW_PACKAGES = setOf(
             "com.android.systemui",
             "com.samsung.android.systemui",

@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var unlockInput: EditText
     private lateinit var countHardSwitch: Switch
     private lateinit var blockingSwitch: Switch
+    private lateinit var mediaFolderStatus: TextView
     private val appBoxes = linkedMapOf<String, CheckBox>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +42,7 @@ class MainActivity : Activity() {
         if (::serviceStatus.isInitialized) {
             updateServiceStatus()
         }
+        if (::mediaFolderStatus.isInitialized) updateMediaFolderStatus()
     }
 
     private fun buildScreen() {
@@ -180,6 +182,13 @@ class MainActivity : Activity() {
             "Grant the Android permission here, then enable “AnkiDroid API” inside AnkiDroid → Settings → Advanced (Plugins).",
             13f, TEXT_SECONDARY, false
         ))
+        addGap(ankiCard, 14)
+        mediaFolderStatus = text(mediaFolderStatusMessage(), 13f, TEXT_SECONDARY, false)
+        ankiCard.addView(mediaFolderStatus)
+        addGap(ankiCard, 8)
+        ankiCard.addView(button("Choose collection.media folder", PANEL) {
+            chooseMediaFolder()
+        }, fullButtonParams())
         page.addView(ankiCard)
         addGap(page, 20)
 
@@ -282,6 +291,45 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun mediaFolderStatusMessage(): String =
+        if (prefs.mediaTreeUri.isBlank()) {
+            "For audio cards, choose AnkiDroid's collection.media folder once. This grants read access only."
+        } else {
+            "Anki media folder selected. Audio markers will be rendered as playable controls."
+        }
+
+    private fun updateMediaFolderStatus() {
+        if (::mediaFolderStatus.isInitialized) mediaFolderStatus.text = mediaFolderStatusMessage()
+    }
+
+    private fun chooseMediaFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_MEDIA_FOLDER)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not open the folder picker.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Use Activity Result APIs when the project adopts AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_MEDIA_FOLDER) return
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        try {
+            val readFlags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+            contentResolver.takePersistableUriPermission(uri, readFlags)
+            prefs.mediaTreeUri = uri.toString()
+            updateMediaFolderStatus()
+            Toast.makeText(this, "Anki media folder saved.", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Folder access could not be saved. Try choosing it again.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun openAnkiDroid() {
         val intent = packageManager.getLaunchIntentForPackage("com.ichi2.anki")
         if (intent == null) {
@@ -371,5 +419,6 @@ class MainActivity : Activity() {
         private const val ORANGE = 0xFF9C6326.toInt()
         private const val PANEL = 0xFF34394A.toInt()
         private const val REQUEST_ANKI_PERMISSION = 1101
+        private const val REQUEST_MEDIA_FOLDER = 1102
     }
 }
