@@ -17,6 +17,11 @@ class GatePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_COUNT_HARD, false)
         set(value) { prefs.edit().putBoolean(KEY_COUNT_HARD, value).apply() }
 
+    // Start disabled on upgrade/install until the user deliberately enables blocking.
+    var blockingEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BLOCKING_ENABLED, false)
+        set(value) { prefs.edit().putBoolean(KEY_BLOCKING_ENABLED, value).apply() }
+
     var unlockUntilMillis: Long
         get() = prefs.getLong(KEY_UNLOCK_UNTIL, 0L)
         set(value) { prefs.edit().putLong(KEY_UNLOCK_UNTIL, value).apply() }
@@ -51,6 +56,7 @@ class GatePrefs(context: Context) {
         private const val KEY_GOAL = "goal_count"
         private const val KEY_UNLOCK_MINUTES = "unlock_minutes"
         private const val KEY_COUNT_HARD = "count_hard"
+        private const val KEY_BLOCKING_ENABLED = "blocking_enabled"
         private const val KEY_UNLOCK_UNTIL = "unlock_until_millis"
         private const val KEY_PROGRESS_COUNT = "review_progress_count"
         private const val KEY_COUNTED_KEYS = "counted_card_keys"
