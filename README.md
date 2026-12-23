@@ -1,0 +1,32 @@
+# Anki Gate
+
+An Android app that puts a short Anki review batch between you and selected distracting apps.
+
+## First install
+
+1. Install **AnkiDroid** and open it at least once. Select the deck you want to review.
+2. In AnkiDroid, open **Settings → Advanced** and enable **AnkiDroid API**.
+3. Install the APK from the [latest Anki Gate build](https://github.com/Mark-G321/JapaneseLearningTool/releases/download/latest-apk/app-debug.apk).
+4. Open **Anki Gate**, set your batch size and unlock duration, and choose the apps to gate.
+5. Tap **Open Accessibility settings** and enable **Anki Gate** under installed accessibility services.
+
+If Android warns that the APK is from an unknown source, allow installation for the browser or file manager you used to open it.
+
+## Behavior
+
+- Reads the next scheduled card from AnkiDroid's currently selected deck.
+- Records answers in AnkiDroid itself, preserving Anki's scheduler.
+- **Again** never counts. **Good** and **Easy** count once per unique card in a batch. **Hard** is optional and off by default.
+- A successful batch unlocks the selected apps for the configured number of minutes.
+- The unlock expires even if the selected app stays in the foreground.
+- If no card is currently available, switch to a deck with cards ready to review in AnkiDroid and retry.
+
+## Build and tests
+
+The GitHub Actions workflow runs the unit tests and builds a debug-signed APK. It keeps a stable debug signing key in the GitHub Actions cache so future builds from this workflow can install as updates on the same device. The latest push build is attached to the latest-apk prerelease.
+
+## Privacy and current limitations
+
+No network permission is requested by the app. Preferences, selected package names, and the current batch's counted card IDs stay on the phone. Anki Gate needs Android Accessibility access to place a blocking overlay over selected apps and AnkiDroid's API permission to read scheduled cards and record grades.
+
+The reviewer currently displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Some cards that rely on local media files, audio, or JavaScript-heavy templates may not render completely in this first version. Test it with your actual deck before relying on it.
