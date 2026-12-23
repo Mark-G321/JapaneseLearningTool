@@ -28,6 +28,25 @@ class LockAccessibilityService : AccessibilityService() {
     private lateinit var progress: GateProgress
 
     private val handler = Handler(Looper.getMainLooper())
+    private var pendingForegroundPackage: String? = null
+    private var pendingForegroundEventTime: Long = 0L
+    private var lastAppliedForegroundEventTime: Long = 0L
+
+    private val pendingForegroundUpdate = object : Runnable {
+        override fun run() {
+            val candidate = pendingForegroundPackage ?: return
+            val eventTime = pendingForegroundEventTime
+            pendingForegroundPackage = null
+
+            if (eventTime < lastAppliedForegroundEventTime) return
+            if (candidate != foregroundPackage) {
+                foregroundPackage = candidate
+                lastAppliedForegroundEventTime = eventTime
+                enforceGate()
+            }
+        }
+    }
+
     private val monitor = object : Runnable {
         override fun run() {
             if (::prefs.isInitialized && ::progress.isInitialized) enforceGate()
@@ -51,25 +70,41 @@ class LockAccessibilityService : AccessibilityService() {
         val nextPackage = event?.packageName?.toString()
         if (nextPackage.isNullOrBlank() || nextPackage == packageName) return
 
-        // System UI, keyboards, and other transient windows can emit accessibility events
-        // while the user is still in the monitored app. Treat only real launchable apps as
-        // foreground transitions; otherwise an overlay can dismiss itself immediately.
+        val eventTime = event.eventTime
+        if (eventTime < lastAppliedForegroundEventTime) return
+
+        // A later event for the already tracked app invalidates a queued transition away
+        // from it. This prevents stale launcher/system events from briefly uncovering it.
+        if (nextPackage == foregroundPackage) {
+            handler.removeCallbacks(pendingForegroundUpdate)
+            pendingForegroundPackage = null
+            lastAppliedForegroundEventTime = maxOf(lastAppliedForegroundEventTime, eventTime)
+            return
+        }
+
         if (!isRealAppOrHomeWindow(nextPackage)) return
 
-        foregroundPackage = nextPackage
-        enforceGate()
+        // Window-state events can arrive in quick bursts for the same underlying app.
+        // Apply a package change only after it remains the latest valid candidate briefly.
+        if (pendingForegroundPackage != nextPackage) {
+            pendingForegroundPackage = nextPackage
+            pendingForegroundEventTime = eventTime
+            handler.removeCallbacks(pendingForegroundUpdate)
+            handler.postDelayed(pendingForegroundUpdate, FOREGROUND_DEBOUNCE_MS)
+        } else {
+            pendingForegroundEventTime = maxOf(pendingForegroundEventTime, eventTime)
+        }
     }
 
     private fun isRealAppOrHomeWindow(candidatePackage: String): Boolean {
-        val hasLauncherIntent = try {
-            packageManager.getLaunchIntentForPackage(candidatePackage) != null
-        } catch (_: Exception) {
-            false
-        }
-        if (hasLauncherIntent) return true
+        // If it is an explicitly gated app, it is a valid foreground candidate even if
+        // the package was installed by the device manufacturer.
+        if (prefs.selectedPackages().contains(candidatePackage)) return true
 
-        // The selected home app may expose HOME without a normal launcher intent.
-        // Still recognize it so leaving Instagram for the home screen removes the gate.
+        // Ignore status bars, permission overlays, and keyboards. Their window-state
+        // events may occur while the user is still in the app being gated.
+        if (candidatePackage in TRANSIENT_WINDOW_PACKAGES) return false
+
         val homePackage = try {
             packageManager.resolveActivity(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
@@ -78,20 +113,39 @@ class LockAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             null
         }
-        return !homePackage.isNullOrBlank() && candidatePackage == homePackage
+        if (!homePackage.isNullOrBlank() && candidatePackage == homePackage) return true
+
+        // Settings and the app's own recovery paths are deliberately unblocked.
+        if (GatePrefs.isAlwaysAllowedPackage(candidatePackage)) return true
+
+        // For other packages, require an actual launcher activity rather than accepting
+        // arbitrary transient windows from services or embedded UI.
+        return try {
+            packageManager.getLaunchIntentForPackage(candidatePackage) != null
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun onInterrupt() {
-        removeOverlay()
+        // Do not remove the gate here: the regular monitor will continue enforcing it.
+        // Removing it on an accessibility interruption causes a visible flash/reappear.
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(monitor)
+        handler.removeCallbacks(pendingForegroundUpdate)
+        pendingForegroundPackage = null
         removeOverlay()
         super.onDestroy()
     }
 
     private fun enforceGate() {
+        if (!prefs.blockingEnabled) {
+            removeOverlay()
+            return
+        }
+
         val isMonitoredApp = foregroundPackage.isNotBlank() &&
             !GatePrefs.isAlwaysAllowedPackage(foregroundPackage) &&
             foregroundPackage != packageName &&
@@ -448,6 +502,22 @@ class LockAccessibilityService : AccessibilityService() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
+        private const val FOREGROUND_DEBOUNCE_MS = 250L
+        private val TRANSIENT_WINDOW_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.samsung.android.systemui",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.samsung.android.packageinstaller",
+            "com.google.android.inputmethod.latin",
+            "com.android.inputmethod.latin",
+            "com.samsung.android.honeyboard",
+            "com.touchtype.swiftkey",
+            "com.microsoft.swiftkey"
+        )
+
         private const val BACKGROUND = 0xFF171923.toInt()
         private const val PANEL = 0xFF252936.toInt()
         private const val PANEL_LIGHT = 0xFF34394A.toInt()
