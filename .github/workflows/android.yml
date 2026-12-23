@@ -1,0 +1,64 @@
+name: Android CI and APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: ankigate-debug-signing-v1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 35
+          build-tools: 35.0.0
+
+      - name: Run unit tests and build APK
+        run: gradle testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anki-gate-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish latest APK prerelease
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f latest-apk "$GITHUB_SHA"
+          git push origin refs/tags/latest-apk --force
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk app/build/outputs/apk/debug/app-debug.apk --clobber
+            gh release edit latest-apk --title "Latest APK (build $GITHUB_RUN_NUMBER)" --notes "Automated debug APK for commit $GITHUB_SHA. Unit tests and assembleDebug must pass before publishing."
+          else
+            gh release create latest-apk app/build/outputs/apk/debug/app-debug.apk --target "$GITHUB_SHA" --prerelease --title "Latest APK" --notes "Automated debug APK. Unit tests and assembleDebug must pass before publishing."
+          fi
