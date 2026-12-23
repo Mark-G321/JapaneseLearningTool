@@ -278,7 +278,7 @@ class LockAccessibilityService : AccessibilityService() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.blockNetworkLoads = true
-            settings.loadsImagesAutomatically = false
+            settings.loadsImagesAutomatically = true
             settings.mediaPlaybackRequiresUserGesture = false
         }
         val html = if (answerVisible) card.answerHtml else card.questionHtml
@@ -540,7 +540,20 @@ class LockAccessibilityService : AccessibilityService() {
             "img,video{max-width:100%;height:auto}audio{display:block;width:100%;max-width:100%;margin:14px 0}" +
             ".audio-unavailable{font-size:16px;color:#ffcf8b;background:#34394a;padding:12px;border-radius:8px}" +
             "a{color:#a9adff}</style></head><body>" +
-            replaceSoundMarkers(content) + "</body></html>"
+            rewriteMediaReferences(replaceSoundMarkers(content)) + "</body></html>"
+    }
+
+    private fun rewriteMediaReferences(content: String): String {
+        val srcPattern = Regex("""(?i)(src\\s*=\\s*["'])(?!https?://|data:|file:|content:)([^"']+)(["'])""")
+        return srcPattern.replace(content) { match ->
+            val fileName = match.groupValues[2].trim().removePrefix("./")
+            if (fileName.isBlank() || fileName.contains("..") || fileName.startsWith("/")) {
+                match.value
+            } else {
+                match.groupValues[1] + "https://" + MEDIA_HOST + "/media/" +
+                    Uri.encode(fileName) + match.groupValues[3]
+            }
+        }
     }
 
     private fun replaceSoundMarkers(content: String): String {
@@ -657,6 +670,12 @@ class LockAccessibilityService : AccessibilityService() {
         "ogg", "oga", "opus" -> "audio/ogg"
         "flac" -> "audio/flac"
         "webm" -> "audio/webm"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "svg" -> "image/svg+xml"
+        "avif" -> "image/avif"
         else -> "application/octet-stream"
     }
 
