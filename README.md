@@ -5,10 +5,11 @@ An Android app that puts a short Anki review batch between you and selected dist
 ## First install
 
 1. Install **AnkiDroid** and open it at least once. Select the deck you want to review.
-2. In AnkiDroid, open **Settings → Advanced** and enable **AnkiDroid API**.
-3. Install the APK from the [latest Anki Gate build](https://github.com/Mark-G321/JapaneseLearningTool/releases/download/latest-apk/app-debug.apk).
-4. Open **Anki Gate**, set your batch size and unlock duration, and choose the apps to gate.
-5. Tap **Open Accessibility settings** and enable **Anki Gate** under installed accessibility services.
+2. Install the APK from the [latest Anki Gate build](https://github.com/Mark-G321/JapaneseLearningTool/releases/download/latest-apk/app-debug.apk).
+3. Open **Anki Gate**, tap **Grant AnkiDroid API permission**, and allow the Android permission prompt.
+4. In AnkiDroid, open **Settings → Advanced → Plugins** and enable **AnkiDroid API**.
+5. In Anki Gate, set your batch size and unlock duration, and choose the apps to gate.
+6. Tap **Open Accessibility settings** and enable **Anki Gate** under installed accessibility services.
 
 If Android warns that the APK is from an unknown source, allow installation for the browser or file manager you used to open it.
 
