@@ -54,15 +54,31 @@ class LockAccessibilityService : AccessibilityService() {
         // System UI, keyboards, and other transient windows can emit accessibility events
         // while the user is still in the monitored app. Treat only real launchable apps as
         // foreground transitions; otherwise an overlay can dismiss itself immediately.
-        val isLaunchableApp = try {
-            packageManager.getLaunchIntentForPackage(nextPackage) != null
-        } catch (_: Exception) {
-            false
-        }
-        if (!isLaunchableApp) return
+        if (!isRealAppOrHomeWindow(nextPackage)) return
 
         foregroundPackage = nextPackage
         enforceGate()
+    }
+
+    private fun isRealAppOrHomeWindow(candidatePackage: String): Boolean {
+        val hasLauncherIntent = try {
+            packageManager.getLaunchIntentForPackage(candidatePackage) != null
+        } catch (_: Exception) {
+            false
+        }
+        if (hasLauncherIntent) return true
+
+        // The selected home app may expose HOME without a normal launcher intent.
+        // Still recognize it so leaving Instagram for the home screen removes the gate.
+        val homePackage = try {
+            packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+            )?.activityInfo?.packageName
+        } catch (_: Exception) {
+            null
+        }
+        return !homePackage.isNullOrBlank() && candidatePackage == homePackage
     }
 
     override fun onInterrupt() {
