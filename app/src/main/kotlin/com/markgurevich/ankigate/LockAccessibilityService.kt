@@ -199,9 +199,9 @@ class LockAccessibilityService : AccessibilityService() {
                 gravity = Gravity.CENTER
             }
             addGradeButton(row, "Again", RED, 1)
-            if (card.buttonCount >= 4) addGradeButton(row, "Hard", ORANGE, 2)
+            if (card.buttonCount >= 3) addGradeButton(row, "Hard", ORANGE, 2)
             addGradeButton(row, "Good", GREEN, 3)
-            addGradeButton(row, "Easy", BLUE, 4)
+            if (card.buttonCount >= 4) addGradeButton(row, "Easy", BLUE, 4)
             root.addView(row, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(58)
             ))
