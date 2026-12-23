@@ -233,7 +233,7 @@ class LockAccessibilityService : AccessibilityService() {
             )
 
             progress.record(card.key, ease, prefs.countHard)
-            prefs.saveReviewProgress(progress.successfulCount, progress.countedCardKeys())
+            prefs.saveReviewProgress(progress.successfulCount, progress.countedCardKeys)
 
             if (progress.successfulCount >= prefs.goalCount) {
                 completeUnlock()
