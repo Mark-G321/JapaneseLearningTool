@@ -139,12 +139,16 @@ class MainActivity : Activity() {
             14f, TEXT_SECONDARY, false
         ))
         addGap(ankiCard, 10)
+        ankiCard.addView(button("Grant AnkiDroid API permission", ACCENT) {
+            requestAnkiPermission()
+        }, fullButtonParams())
+        addGap(ankiCard, 8)
         ankiCard.addView(button("Open AnkiDroid", PANEL) {
             openAnkiDroid()
         }, fullButtonParams())
         addGap(ankiCard, 8)
         ankiCard.addView(text(
-            "If the connection fails, enable “AnkiDroid API” in AnkiDroid → Settings → Advanced.",
+            "Grant the Android permission here, then enable “AnkiDroid API” inside AnkiDroid → Settings → Advanced (Plugins).",
             13f, TEXT_SECONDARY, false
         ))
         page.addView(ankiCard)
@@ -207,6 +211,38 @@ class MainActivity : Activity() {
             "Blocking service is off — enable it below"
         }
         serviceStatus.setTextColor(if (enabled) GREEN else ORANGE)
+    }
+
+    private fun requestAnkiPermission() {
+        if (!AnkiRepository.isInstalled(this)) {
+            Toast.makeText(this, "Install AnkiDroid first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val permission = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "AnkiDroid API permission is already granted.", Toast.LENGTH_SHORT).show()
+        } else {
+            requestPermissions(arrayOf(permission), REQUEST_ANKI_PERMISSION)
+        }
+    }
+
+    @Deprecated("Deprecated in Android API; handled for compatibility with the minimum SDK")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_ANKI_PERMISSION) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            Toast.makeText(
+                this,
+                if (granted) "AnkiDroid API permission granted." else "Permission not granted; card reviews will not work yet.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun openAnkiDroid() {
@@ -297,5 +333,6 @@ class MainActivity : Activity() {
         private const val GREEN = 0xFF21845D.toInt()
         private const val ORANGE = 0xFF9C6326.toInt()
         private const val PANEL = 0xFF34394A.toInt()
+        private const val REQUEST_ANKI_PERMISSION = 1101
     }
 }
