@@ -35,7 +35,7 @@ The GitHub Actions workflow runs the unit tests and builds a debug-signed APK. I
 
 ## Privacy and current limitations
 
-No network permission is requested by the app. Preferences, selected package names, and the current batch's counted card IDs stay on the phone. Anki Gate needs Android Accessibility access to place a blocking overlay over selected apps and AnkiDroid's API permission to read scheduled cards and record grades.
+The app declares INTERNET permission so WebView can load media through Anki Gate's local virtual host. The WebView intercepts and blocks all external HTTP(S) subresources; the app does not upload cards, settings, or review progress. Tapped links are handed to Android's installed apps. Anki Gate needs Android Accessibility access to place a blocking overlay over selected apps and AnkiDroid's API permission to read scheduled cards and record grades.
 
 The reviewer displays AnkiDroid-provided card HTML with scripts and external network loads disabled. Audio playback requires the one-time `collection.media` folder selection described above. Images and JavaScript-heavy templates may still not render completely. Android Accessibility services and background app behavior vary by device, so test Instagram blocking, turning the master switch off, returning from AnkiDroid, and unlock expiration on your phone before relying on it.
 
@@ -51,5 +51,5 @@ The first APK was built before a persistent signing key was configured. Installi
 ### Audio, TTS, and display sizing (v0.1.8)
 - The review overlay is sized to the usable display area between Android's status and navigation bars.
 - Media responses include byte-range support for the WebView audio player, including seeking and duration detection. The resolver checks the configured folder, AnkiDroid's path, and the selected `.apkg`.
-- Anki's `[anki:tts lang=... ]...[/anki:tts]` markup is converted into a Play speech control backed by Android's installed TTS engine.
-- While the gate is visible, Anki Gate requests temporary exclusive audio focus so apps that respect Android audio focus pause or duck their sound. This is best effort and depends on the underlying app honoring the focus change.
+- Anki's `[anki:tts lang=...]...[/anki:tts]` and AnkiDroid's `<tts service="android" voice="ja_JP">...` markup are converted into a Play speech control backed by Android's installed TTS engine.
+- While the gate is visible, Anki Gate requests temporary exclusive audio focus and sends a media-pause event to the underlying player. This is best effort and depends on the underlying app honoring focus or media-button events.

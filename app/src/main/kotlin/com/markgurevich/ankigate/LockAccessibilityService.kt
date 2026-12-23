@@ -6,7 +6,9 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -204,6 +206,8 @@ class LockAccessibilityService : AccessibilityService() {
         if (System.currentTimeMillis() < prefs.unlockUntilMillis) {
             removeOverlay()
         } else if (overlay == null) {
+            requestGateAudioFocus()
+            pauseUnderlyingMedia()
             showLockScreen()
         }
     }
@@ -470,6 +474,21 @@ class LockAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun pauseUnderlyingMedia() {
+        try {
+            val manager = getSystemService(AUDIO_SERVICE) as AudioManager
+            val now = SystemClock.uptimeMillis()
+            manager.dispatchMediaKeyEvent(
+                KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            )
+            manager.dispatchMediaKeyEvent(
+                KeyEvent(now + 1, now + 1, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            )
+        } catch (_: Exception) {
+            // Some apps ignore media-button events; exclusive audio focus remains the fallback.
+        }
+    }
+
     private fun openCardLink(rawUrl: String): Boolean {
         val uri = try {
             Uri.parse(rawUrl)
@@ -604,7 +623,7 @@ class LockAccessibilityService : AccessibilityService() {
             systemBarHeight("navigation_bar_height"),
             systemBarHeight("navigation_bar_gesture_height")
         )
-        val safeHeight = (displayMetrics.heightPixels - statusBarHeight - navigationBarHeight).coerceAtLeast(1)
+        val safeHeight = (displayMetrics.heightPixels - statusBarHeight - navigationBarHeight - dp(8)).coerceAtLeast(1)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             safeHeight,
@@ -718,8 +737,8 @@ class LockAccessibilityService : AccessibilityService() {
     }
 
     private fun replaceTtsMarkers(content: String): String {
-        val marker = Regex("""(?is)\[anki:tts\s+([^\]]*)\](.*?)\[/anki:tts\]""")
-        return marker.replace(content) { match ->
+        val ankiMarker = Regex("""(?is)\[anki:tts\s+([^\]]*)\](.*?)\[/anki:tts\]""")
+        var updated = ankiMarker.replace(content) { match ->
             val options = match.groupValues[1]
             val rawText = match.groupValues[2]
             val spokenText = Html.fromHtml(rawText, Html.FROM_HTML_MODE_LEGACY).toString().trim()
@@ -727,16 +746,45 @@ class LockAccessibilityService : AccessibilityService() {
                 .find(options)?.groupValues?.get(1) ?: "ja-JP"
             val speed = Regex("""(?i)\bspeed\s*=\s*["']?([0-9.]+)""")
                 .find(options)?.groupValues?.get(1) ?: "1.0"
-            val link = Uri.Builder()
-                .scheme("ankigate-tts")
-                .authority("speak")
-                .appendQueryParameter("lang", language)
-                .appendQueryParameter("speed", speed)
-                .appendQueryParameter("text", spokenText)
-                .build()
-                .toString()
-            "<a class=\"tts-button\" href=\"" + htmlEscape(link) + "\">▶ Play speech</a>"
+            makeTtsButton(spokenText, language, speed)
         }
+
+        // AnkiDroid-specific TTS markup is also common in shared note templates.
+        val htmlTts = Regex("""(?is)<tts\b([^>]*)>(.*?)</tts\s*>""")
+        updated = htmlTts.replace(updated) { match ->
+            val attributes = match.groupValues[1]
+            val service = Regex("""(?i)\bservice\s*=\s*["']?([^\s"'>]+)""")
+                .find(attributes)?.groupValues?.get(1)
+            if (!service.isNullOrBlank() && !service.equals("android", ignoreCase = true)) {
+                match.value
+            } else {
+                val rawText = match.groupValues[2]
+                val spokenText = Html.fromHtml(rawText, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+                val language = Regex("""(?i)\bvoice\s*=\s*["']?([^\s"'>]+)""")
+                    .find(attributes)?.groupValues?.get(1)
+                    ?: Regex("""(?i)\blang\s*=\s*["']?([^\s"'>]+)""")
+                        .find(attributes)?.groupValues?.get(1)
+                    ?: "ja-JP"
+                val speed = Regex("""(?i)\bspeed\s*=\s*["']?([0-9.]+)""")
+                    .find(attributes)?.groupValues?.get(1) ?: "1.0"
+                makeTtsButton(spokenText, language, speed)
+            }
+        }
+        return updated
+    }
+
+    private fun makeTtsButton(text: String, language: String, speed: String): String {
+        if (text.isBlank()) return ""
+        val link = Uri.Builder()
+            .scheme("ankigate-tts")
+            .authority("speak")
+            .appendQueryParameter("lang", language)
+            .appendQueryParameter("speed", speed)
+            .appendQueryParameter("text", text)
+            .build()
+            .toString()
+        return "<a class=\"tts-button\" href=\"" + htmlEscape(link) +
+            "\">▶ Play speech</a>"
     }
 
     private fun rewriteMediaReferences(content: String): String {
